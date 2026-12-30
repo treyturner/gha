@@ -28,6 +28,12 @@ inputs:
   expected-version:
     description: If set, require this OCI version label on each platform
     default: ''
+  source-path:
+    description: Image file containing git rev-parse HEAD when upstream-commit is required
+    default: /usr/share/upstream-commit
+  upstream-commit:
+    description: Optional peeled source commit to require in the Dockerfile and record in the receipt
+    default: ''
   shipment:
     description: Export the tested two-platform OCI index and acceptance report for a separate job
     default: 'false'
@@ -112,7 +118,9 @@ runs:
         context: ${{ inputs.context }}
         file: ${{ inputs.dockerfile }}
         target: ${{ inputs.target }}
-        build-args: ${{ inputs.build-args }}
+        build-args: |
+          ${{ inputs.build-args }}
+          ${{ inputs.upstream-commit && format('UPSTREAM_COMMIT={0}', inputs.upstream-commit) || '' }}
         platforms: ${{ inputs.platforms }}
         load: true
         push: false
@@ -126,6 +134,8 @@ runs:
       shell: bash
       env:
         SOURCE_REJECTED: ${{ steps.source.outcome == 'failure' && steps.source.outputs.incompatible == 'true' }}
+        SOURCE_PATH: ${{ inputs.source-path }}
+        UPSTREAM_COMMIT: ${{ inputs.upstream-commit }}
         EXPORT_SHIPMENT: ${{ inputs.shipment }}
         BUILD_DIGEST: ${{ steps.build.outputs.digest }}
         BUILD_OUTCOME: ${{ steps.build.outcome }}

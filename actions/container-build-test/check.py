@@ -67,6 +67,8 @@ def main():
         "outcome": "failed",
     }
 
+    commit = env.get("UPSTREAM_COMMIT")
+
     if build == "skipped" and env.get("SOURCE_REJECTED") == "true":
         result.update(phase="build", failure_class="source")
     elif build == "success":
@@ -81,6 +83,15 @@ def main():
                 try:
                     if export:
                         tested[platform] = shipment.manifest_digest(image, platform)
+                    if commit:
+                        actual = subprocess.check_output(
+                            ["docker", "run", "--rm", "--network", "none", "--platform", platform,
+                             "--entrypoint", "cat", image, env["SOURCE_PATH"]],
+                            text=True,
+                        ).strip()
+                        if actual != commit:
+                            raise ValueError(f"{platform}: upstream checkout differs from request")
+                        result.setdefault("source_commits", {})[platform] = actual
                     smoke(image, platform, version, script)
                 except (AssertionFailure, ValueError, OSError, subprocess.CalledProcessError) as error:
                     if isinstance(error, AssertionFailure):
