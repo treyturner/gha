@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from threading import Thread
 
-from publish import Release, publish, verify_bundle
+from publish import Release, publish, publish_direct, verify_bundle
 from registry import Registry
 
 
@@ -71,6 +71,27 @@ def exercise(result, registry):
     # Production addresses existing packages. Create those namespaces locally.
     for repo in repos:
         registry.copy(repo, "baseline", digest)
+
+    # Direct mode copies the original shipment directly to its two final tags.
+    # A already matches. Interrupt B once and recover without rewriting A.
+    pair = tuple(f"{registry.host}/direct/{name}" for name in "ab")
+    registry.copy(pair[0], version, digest)
+    registry.copy(pair[1], "baseline", digest)
+    copy = registry.copy
+
+    def interrupt_copy(repo, tag, index):
+        raise ConnectionError("simulated direct copy failure")
+
+    registry.copy = interrupt_copy
+    failed = publish_direct(result, pair, registry)
+    registry.copy = copy
+    retry = publish_direct(result, pair, registry)
+    replay = publish_direct(result, pair, registry)
+    if (failed["status"] != "version-incomplete" or failed["attempted"] != pair[1:]
+            or retry["status"] != "complete" or retry["attempted"] != pair[1:]
+            or replay["attempted"]):
+        raise RuntimeError("direct delivery did not resume at the missing tag")
+    print("Verified interrupted direct delivery, retry and no-op replay")
 
     # Seed matching A. B should succeed, C should fail once, latest must wait.
     staged = publish(result, repos, registry)

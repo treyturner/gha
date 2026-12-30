@@ -20,6 +20,12 @@ class TagResult:
         return bool(self.before) and all(self.after.get(repo) == self.digest for repo in self.before)
 
 
+def version_tag(tag):
+    """Permit release versions and versioned runtime variants such as 8.5.13-fpm."""
+    return (len(tag) <= 128 and not tag.endswith("-dev")
+            and re.fullmatch(r"v?[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9][a-z0-9.-]*)?", tag))
+
+
 def reconcile_tag(repositories, tag, digest, *, read, attach, replace=False, authorize=None, mutable_version=False):
     """Run under the caller's writer lock after verifying candidate parity.
 
@@ -30,7 +36,7 @@ def reconcile_tag(repositories, tag, digest, *, read, attach, replace=False, aut
     repos = tuple(repositories)
     if not repos or len(set(repos)) != len(repos):
         raise ValueError("expected distinct destinations")
-    if mutable_version and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+    if mutable_version and not version_tag(tag):
         raise ValueError("expected a mutable version tag")
     if replace and not (mutable_version or tag == "latest" or tag.endswith("-dev")):
         raise ValueError("cannot replace an immutable tag")
