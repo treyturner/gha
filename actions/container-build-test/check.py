@@ -5,6 +5,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+
+
+class AssertionFailure(Exception):
+    pass
 
 
 def smoke(image, platform, version, script):
@@ -16,7 +21,15 @@ def smoke(image, platform, version, script):
         ).strip()
         if actual != version:
             raise ValueError(f"{platform}: expected version {version}, got {actual!r}")
-    subprocess.run(["bash", "--", script, image, platform, version], check=True)
+    # Each invocation gets a fresh marker outside the checkout. Never infer
+    # an assertion from a command's exit status or text in container logs.
+    with tempfile.TemporaryDirectory() as directory:
+        marker = Path(directory) / "assertion"
+        env = dict(os.environ, CONTAINER_ASSERTION_FILE=str(marker))
+        test = subprocess.run(["bash", "--", script, image, platform, version], env=env)
+        if test.returncode == 1 and marker.is_file() and marker.read_bytes() == b"assertion\n":
+            raise AssertionFailure(f"{platform}: smoke assertion failed")
+        test.check_returncode()
 
 
 def main():
@@ -51,13 +64,17 @@ def main():
         "outcome": "failed",
     }
 
-    if build == "success":
+    if build == "skipped" and env.get("SOURCE_REJECTED") == "true":
+        result.update(phase="build", failure_class="source")
+    elif build == "success":
         result["phase"] = "test"
         for platform in platforms:
             print(f"Testing {image} on {platform}", flush=True)
             try:
                 smoke(image, platform, version, script)
-            except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            except (AssertionFailure, ValueError, OSError, subprocess.CalledProcessError) as error:
+                if isinstance(error, AssertionFailure):
+                    result["failure_class"] = "assertion"
                 platforms[platform] = "failed"
                 print(error, file=sys.stderr)
                 break
