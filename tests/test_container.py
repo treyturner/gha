@@ -1,0 +1,56 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+class ContainerResultTests(unittest.TestCase):
+    def report(self, build_outcome):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            event = {"pull_request": {"number": 9, "head": {"sha": "a" * 40}}}
+            (root / "event").write_text(json.dumps(event))
+            script = root / "test hook.sh"
+            script.write_text('[[ "$1" == fixture:ci && "$2" == linux/amd64 ]]\n')
+            env = {
+                **os.environ,
+                "GITHUB_EVENT_PATH": str(root / "event"),
+                "GITHUB_EVENT_NAME": "pull_request",
+                "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/ci.yml@refs/pull/9/merge",
+                "GITHUB_WORKFLOW_SHA": "b" * 40,
+                "GITHUB_RUN_ID": "123",
+                "GITHUB_RUN_ATTEMPT": "2",
+                "GITHUB_JOB": "check",
+                "GITHUB_OUTPUT": str(root / "outputs"),
+                "RUNNER_TEMP": directory,
+                "BUILD_OUTCOME": build_outcome,
+                "IMAGE": "fixture:ci",
+                "SCOPE": "fixture",
+                "EXPECTED_VERSION": "",
+                "PLATFORMS": "linux/amd64,linux/arm64",
+                "TEST_PATH": str(script),
+            }
+            process = subprocess.run(
+                ["python3", "actions/container-build-test/check.py"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(process.returncode, 1, process.stderr)
+            report = json.loads((root / "container-result-fixture.json").read_text())
+            self.assertEqual(report["outcome"], "failed")
+            self.assertEqual(report["head_sha"], "a" * 40)
+            self.assertEqual(report["attempt"], 2)
+            self.assertNotIn("version=", (root / "outputs").read_text())
+            return report
+
+    def test_build_failure_skips_all_runtime_checks(self):
+        result = self.report("failure")
+        self.assertEqual(result["phase"], "build")
+        self.assertEqual(set(result["platforms"].values()), {"skipped"})
+
+    def test_second_platform_failure_preserves_first_success(self):
+        result = self.report("success")
+        self.assertEqual(result["phase"], "test")
+        self.assertEqual(result["platforms"], {"linux/amd64": "passed", "linux/arm64": "failed"})

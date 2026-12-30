@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Container build/test result v1",
+  "type": "object",
+  "required": [
+    "repository",
+    "workflow_ref",
+    "workflow_sha",
+    "event",
+    "job",
+    "head_sha",
+    "checkout_sha",
+    "role",
+    "image",
+    "expected_version",
+    "test_path",
+    "schema",
+    "run_id",
+    "attempt",
+    "pr",
+    "phase",
+    "outcome",
+    "platforms"
+  ],
+  "properties": {
+    "repository": {
+      "type": "string"
+    },
+    "workflow_ref": {
+      "type": "string"
+    },
+    "workflow_sha": {
+      "type": "string"
+    },
+    "event": {
+      "type": "string"
+    },
+    "job": {
+      "type": "string"
+    },
+    "head_sha": {
+      "type": "string"
+    },
+    "checkout_sha": {
+      "type": "string"
+    },
+    "role": {
+      "type": "string"
+    },
+    "image": {
+      "type": "string"
+    },
+    "expected_version": {
+      "type": "string"
+    },
+    "test_path": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "container-result.v1"
+    },
+    "run_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "pr": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "phase": {
+      "enum": [
+        "setup",
+        "build",
+        "test"
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "passed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "platforms": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "enum": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      },
+      "additionalProperties": {
+        "enum": [
+          "passed",
+          "failed",
+          "skipped"
+        ]
+      }
+    }
+  }
+}
