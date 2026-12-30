@@ -1,0 +1,118 @@
+name: Build and test a container
+description: Load one image locally and run a repository smoke script on every requested platform
+inputs:
+  image:
+    description: Local image tag
+    required: true
+  platforms:
+    description: Comma-separated Linux platforms (amd64 and/or arm64)
+    default: linux/amd64
+  context:
+    description: Docker build context
+    default: .
+  dockerfile:
+    description: Dockerfile path relative to the checkout
+    default: Dockerfile
+  target:
+    description: Optional Dockerfile target
+    default: ''
+  build-args:
+    description: Non-secret build arguments, one KEY=value per line
+    default: ''
+  test-path:
+    description: Bash smoke script relative to the caller checkout
+    required: true
+  expected-version:
+    description: If set, require this OCI version label on each platform
+    default: ''
+  cache-scope:
+    description: Unique name for this image within the repository
+    required: true
+outputs:
+  version:
+    description: Expected version after all platform checks pass
+    value: ${{ steps.test.outputs.version }}
+  result-path:
+    description: Local path of the JSON build/test report
+    value: ${{ steps.test.outputs.report }}
+  result-id:
+    description: Actions artifact ID of the build/test report
+    value: ${{ steps.report.outputs.artifact-id }}
+runs:
+  using: composite
+  steps:
+    - name: Prepare platforms and cache
+      id: prepare
+      shell: bash
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        SCOPE: ${{ inputs.cache-scope }}
+        PLATFORMS: ${{ inputs.platforms }}
+      run: |
+        set -euo pipefail
+        [[ "$SCOPE" =~ ^[a-zA-Z0-9_.-]+$ ]] || { echo 'Invalid cache scope' >&2; exit 1; }
+        case "$PLATFORMS" in
+          linux/amd64|linux/arm64|linux/amd64,linux/arm64|linux/arm64,linux/amd64) ;;
+          *) echo 'Expected distinct linux/amd64 and/or linux/arm64 platforms' >&2; exit 1 ;;
+        esac
+        main_scope="$SCOPE-main"
+        scopes=("$main_scope")
+        if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+          branch=${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}
+          hash=$(printf '%s' "$branch" | sha256sum)
+          scopes=("$SCOPE-branch-${hash%% *}" "$main_scope")
+        fi
+        {
+          printf 'write-scope=%s\n' "${scopes[0]}"
+          echo 'read-scopes<<EOF'
+          printf 'type=gha,scope=%s\n' "${scopes[@]}"
+          echo EOF
+        } >> "$GITHUB_OUTPUT"
+
+    - uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
+      with:
+        daemon-config: '{"features":{"containerd-snapshotter":true}}'
+
+    - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      if: contains(inputs.platforms, 'linux/arm64')
+      with:
+        platforms: arm64
+
+    - name: Build and load
+      id: build
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      env:
+        DOCKER_BUILD_RECORD_UPLOAD: "false"
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.dockerfile }}
+        target: ${{ inputs.target }}
+        build-args: ${{ inputs.build-args }}
+        platforms: ${{ inputs.platforms }}
+        load: true
+        push: false
+        tags: ${{ inputs.image }}
+        cache-from: ${{ steps.prepare.outputs.read-scopes }}
+        cache-to: type=gha,scope=${{ steps.prepare.outputs.write-scope }},mode=max
+
+    - name: Check each platform and record the result
+      if: always() && steps.prepare.outcome == 'success'
+      id: test
+      shell: bash
+      env:
+        BUILD_OUTCOME: ${{ steps.build.outcome }}
+        IMAGE: ${{ inputs.image }}
+        PLATFORMS: ${{ inputs.platforms }}
+        EXPECTED_VERSION: ${{ inputs.expected-version }}
+        TEST_PATH: ${{ inputs.test-path }}
+        SCOPE: ${{ inputs.cache-scope }}
+      run: python3 "$GITHUB_ACTION_PATH/check.py"
+
+    - name: Upload build/test result
+      if: always() && steps.test.outputs.report != ''
+      id: report
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: container-result-v1-${{ inputs.cache-scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ steps.test.outputs.report }}
+        if-no-files-found: error
