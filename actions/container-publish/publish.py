@@ -12,6 +12,8 @@ from shipment import inventory, sha256
 from reconcile import reconcile_tag
 
 
+STABLE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+NUMERIC = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 DEV_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
@@ -22,7 +24,7 @@ class Release:
     commit: str
 
 
-def github_release(repository, tag=None):
+def github_release(repository, tag=None, *, pattern=STABLE):
     """Resolve either the selected stable tag or GitHub's current stable release."""
     def get(path):
         return json.loads(subprocess.check_output(["gh", "api", f"repos/{repository}/{path}"]))
@@ -30,7 +32,7 @@ def github_release(repository, tag=None):
     release = get("releases/latest" if tag is None else "releases/tags/" + tag)
     name = release["tag_name"]
     if (release["draft"] or release["prerelease"] or (tag and name != tag)
-            or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", name)):
+            or not pattern.fullmatch(name)):
         raise ValueError("not a stable release")
     ref = get("git/ref/tags/" + name)["object"]
     if ref["type"] == "tag":
@@ -76,7 +78,8 @@ def publish_direct(result, repositories, registry):
 
 
 def publish(result, repositories, registry, *, release=None, resolve=None, previous=None,
-            replace_dev=None, superseded=False, mutable=False, dev_prefix=None, hold_latest=False):
+            replace_dev=None, superseded=False, mutable=False, dev_prefix=None, hold_latest=False,
+            pattern=STABLE):
     """Return observed receipts. A build report alone can only stage dev.
 
     The trusted caller supplies any authorized release and prior digest-to-tag
@@ -87,7 +90,7 @@ def publish(result, repositories, registry, *, release=None, resolve=None, previ
         named_tag = dev_prefix == version and DEV_TAG.fullmatch(version)
         if release or not mutable or not (named_tag or re.fullmatch(r"ref-[a-f0-9]{40}", dev_prefix)):
             raise ValueError("invalid dev-only prefix")
-    elif not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
+    elif not pattern.fullmatch(version) or (pattern is NUMERIC and not mutable):
         raise ValueError("expected a stable release tag")
     if release and (release.tag != version or resolve(version) != release):
         raise ValueError("release identity changed")

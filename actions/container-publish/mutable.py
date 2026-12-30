@@ -8,42 +8,40 @@ import subprocess
 import tempfile
 
 from delivery import login
-from publish import DEV_TAG, github_release, publish, publish_direct, verify_bundle
+from publish import DEV_TAG, NUMERIC, STABLE, github_release, publish, publish_direct, verify_bundle
 from registry import Registry
 
-STABLE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 
-
-def stable_tags(upstream):
+def stable_tags(upstream, pattern=STABLE):
     # A newly published patch on an old branch need not be the highest version.
     tags = subprocess.check_output([
         "gh", "api", "--paginate", f"repos/{upstream}/releases?per_page=100",
         "--jq", ".[] | select(.draft == false and .prerelease == false) | .tag_name",
     ], text=True).splitlines()
-    return set(filter(STABLE.fullmatch, tags))
+    return set(filter(pattern.fullmatch, tags))
 
 
 def version_key(tag):
-    return tuple(map(int, tag[1:].split(".")))
+    return tuple(map(int, tag.removeprefix("v").split(".")))
 
 
-def newest(upstream):
-    return github_release(upstream, max(stable_tags(upstream), key=version_key))
+def newest(upstream, pattern=STABLE):
+    return github_release(upstream, max(stable_tags(upstream, pattern), key=version_key), pattern=pattern)
 
 
-def selected_release(upstream, ref):
-    if STABLE.fullmatch(ref) and ref in stable_tags(upstream):
-        return github_release(upstream, ref)
+def selected_release(upstream, ref, pattern=STABLE):
+    if pattern.fullmatch(ref) and ref in stable_tags(upstream, pattern):
+        return github_release(upstream, ref, pattern=pattern)
     return None
 
 
-def check_order(registry, repos, prefix, result):
+def check_order(registry, repos, prefix, result, stable=STABLE):
     # The writer lock serializes updates. A delayed older job must not undo them.
     pattern = re.compile(re.escape(prefix) + r"-dev-([0-9]+)\.([0-9]+)")
     published = set()
     for repo in repos:
         for tag in registry.tags(repo):
-            if STABLE.fullmatch(tag):
+            if stable.fullmatch(tag):
                 published.add(tag)
             match = pattern.fullmatch(tag)
             if match and tuple(map(int, match.groups())) > (result["run_id"], result["attempt"]):
@@ -66,7 +64,7 @@ def require_current_push(env):
 def deliver(env):
     repo, sha, scope = env["GITHUB_REPOSITORY"], env["GITHUB_SHA"], env["SCOPE"]
     owner = repo.split("/")[0].lower()
-    if env["MODE"] not in ("mutable", "dev-only", "direct"):
+    if env["MODE"] not in ("mutable", "direct"):
         raise ValueError("unknown delivery mode")
     direct = env["MODE"] == "direct"
     events = ("push",) if direct else ("push", "workflow_dispatch")
@@ -111,28 +109,36 @@ def deliver(env):
 
 def stage(env, result, repos, registry):
     upstream, ref = env["UPSTREAM"], env["REQUEST"]
-    if env["MODE"] == "dev-only":
-        if ref != env["VERSION"] or not DEV_TAG.fullmatch(ref):
-            raise ValueError("expected the tested upstream tag")
-        commit = subprocess.check_output([
-            "gh", "api", f"repos/{upstream}/commits/refs/tags/{ref}", "--jq", ".sha",
-        ], text=True).strip()
-        if commit != env["COMMIT"]:
-            raise ValueError("upstream tag changed after qualification")
-        release, prefix = None, ref
-    else:
-        release = selected_release(upstream, ref)
-        if release and (release.commit != env["COMMIT"] or ref != env["VERSION"]):
-            raise ValueError("release does not match the tested source")
-        prefix = None if release else "ref-" + env["COMMIT"]
+    pattern = {"v-prefixed": STABLE, "numeric": NUMERIC}[env["RELEASE_FORMAT"]]
+    release = selected_release(upstream, ref, pattern)
+    if release and (release.commit != env["COMMIT"] or ref != env["VERSION"]):
+        raise ValueError("release does not match the tested source")
+    prefix = None
+    if not release:
+        if pattern is NUMERIC:
+            # Keep unreleased tags in the caller's named dev namespace.
+            if ref != env["VERSION"] or not DEV_TAG.fullmatch(ref):
+                raise ValueError("expected the tested upstream tag")
+            commit = subprocess.check_output([
+                "gh", "api", f"repos/{upstream}/commits/refs/tags/{ref}", "--jq", ".sha",
+            ], text=True).strip()
+            if commit != env["COMMIT"]:
+                raise ValueError("upstream tag changed after qualification")
+            prefix = ref
+        else:
+            prefix = "ref-" + env["COMMIT"]
     repo, sha = env["GITHUB_REPOSITORY"], env["GITHUB_SHA"]
-    highest = check_order(registry, repos, prefix or ref, result)
+    highest = check_order(registry, repos, prefix or ref, result, pattern)
     tip = subprocess.check_output(["gh", "api", f"repos/{repo}/commits/main", "--jq", ".sha"], text=True)
     if tip.strip() != sha:
         raise ValueError("wrapper has been superseded")
-    return publish(result, repos, registry, mutable=True, dev_prefix=prefix, release=release,
-                   hold_latest=bool(release and highest and version_key(highest) > version_key(ref)),
-                   resolve=lambda tag: github_release(upstream, tag) if tag else newest(upstream))
+
+    def resolve(tag):
+        return github_release(upstream, tag, pattern=pattern) if tag else newest(upstream, pattern)
+
+    return publish(result, repos, registry, mutable=True, pattern=pattern,
+                   dev_prefix=prefix, release=release, resolve=resolve,
+                   hold_latest=bool(release and highest and version_key(highest) > version_key(ref)))
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from test_publish import INDEX, NEW, OTHER, REPOS, RESULT, STABLE, Registry
 from mutable import check_order, newest, selected_release, stage
-from publish import publish, sha256, verify_bundle
+from publish import NUMERIC, STABLE as PREFIXED, Release, publish, sha256, verify_bundle
 
 
 class Tags(dict):
@@ -49,10 +49,11 @@ class MutableTests(unittest.TestCase):
         self.assertEqual(self.attempt()["status"], "complete")
         self.assertFalse(self.registry.writes)
 
+    @patch("mutable.stable_tags", return_value=set())
     @patch("mutable.subprocess.check_output")
-    def test_dev_only_preserves_named_tag_and_resumes_only_missing_alias(self, gh):
+    def test_dev_only_preserves_named_tag_and_resumes_only_missing_alias(self, gh, tags):
         first, second, third = REPOS
-        env = dict(MODE="dev-only", UPSTREAM="org/game", COMMIT=STABLE.commit,
+        env = dict(RELEASE_FORMAT="numeric", UPSTREAM="org/game", COMMIT=STABLE.commit,
                    GITHUB_REPOSITORY="owner/image", GITHUB_SHA="a" * 40)
         for tag in ("0.35.0", "0.36-a0", STABLE.tag):
             registry = Registry()
@@ -84,11 +85,39 @@ class MutableTests(unittest.TestCase):
 
     @patch("mutable.subprocess.check_output", return_value="b" * 40)
     def test_dev_only_rejects_changed_tag_or_source_before_writes(self, gh):
-        env = dict(MODE="dev-only", UPSTREAM="org/game", COMMIT=STABLE.commit, VERSION=STABLE.tag)
+        env = dict(RELEASE_FORMAT="numeric", UPSTREAM="org/game", COMMIT=STABLE.commit, VERSION=STABLE.tag)
         for ref in ("other", STABLE.tag):
             with self.assertRaises(ValueError):
                 stage(dict(env, REQUEST=ref), RESULT, REPOS, self.registry)
         self.assertFalse(self.registry.writes)
+
+    @patch("mutable.github_release")
+    @patch("mutable.subprocess.check_output")
+    def test_numeric_release_replaces_version_and_only_newest_advances_latest(self, gh, release):
+        tag = "0.35.0"
+        current = Release(1, tag, STABLE.commit)
+        env = dict(RELEASE_FORMAT="numeric", UPSTREAM="org/game", COMMIT=STABLE.commit,
+                   REQUEST=tag, VERSION=tag, GITHUB_REPOSITORY="owner/image", GITHUB_SHA="a" * 40)
+        release.side_effect = lambda upstream, name, pattern: current if name == tag else NEW
+        result = dict(RESULT, expected_version=tag)
+        for upstream_newer, published_newer in ((False, False), (True, False), (False, True)):
+            registry = Registry()
+            registry.tags = Tags({(r, alias): OTHER for r in REPOS for alias in (tag, "latest")})
+            if published_newer:
+                registry.tags[REPOS[-1], "0.36.0"] = OTHER
+            stable = "0.9.0\n0.35.0\n0.36.0-debian\nv4.0.0\n" + ("0.36.0\n" if upstream_newer else "")
+            gh.side_effect = lambda args, **kw: stable if "--paginate" in args else env["GITHUB_SHA"]
+            receipt = stage(env, result, REPOS, registry)
+            held = upstream_newer or published_newer
+            self.assertEqual(receipt["status"], "version-only" if held else "complete")
+            for repo in REPOS:
+                self.assertEqual(registry.read(repo, tag), INDEX)
+                self.assertEqual(registry.read(repo, "latest"), OTHER if held else INDEX)
+        with self.assertRaisesRegex(ValueError, "tested source"):
+            stage(dict(env, COMMIT="b" * 40), result, REPOS, registry)
+        for options in (dict(mutable=True), dict(pattern=NUMERIC)):
+            with self.assertRaisesRegex(ValueError, "stable release"):
+                publish(result, REPOS, registry, **options)
 
     def test_nonrelease_and_backfill(self):
         prefix = "ref-" + STABLE.commit
@@ -110,7 +139,7 @@ class MutableTests(unittest.TestCase):
     @patch("mutable.subprocess.check_output", return_value="v2.9.9\nv2.10.0\nv3.0.0rc1\n")
     def test_newest_is_numeric_stable(self, command, release):
         newest("beetbox/beets")
-        release.assert_called_once_with("beetbox/beets", "v2.10.0")
+        release.assert_called_once_with("beetbox/beets", "v2.10.0", pattern=PREFIXED)
 
     @patch("mutable.stable_tags", return_value={NEW.tag})
     def test_unreleased_tag_is_dev_only_and_higher_published_version_holds_latest(self, tags):
