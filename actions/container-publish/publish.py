@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "container-build-test"))
 from shipment import inventory, sha256
-from reconcile import reconcile_tag, reconcile_version
+from reconcile import reconcile_tag
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ def github_release(repository, tag=None):
     return Release(release["id"], name, ref["sha"])
 
 
-def verify_bundle(directory, checksum, expected):
+def verify_bundle(directory, checksum, expected, *, platforms=("linux/amd64", "linux/arm64")):
     """Verify job-bound evidence before invoking any destination client."""
     receipt = directory / "result.json"
     if sha256(receipt) != checksum:
@@ -48,29 +48,37 @@ def verify_bundle(directory, checksum, expected):
             raise ValueError(f"unexpected producer field: {field}")
     if (result["schema"] != "container-result.v1" or result["outcome"] != "passed"
             or result["phase"] != "test" or "failure_class" in result
-            or result["platforms"] != {"linux/amd64": "passed", "linux/arm64": "passed"}):
+            or result["platforms"] != dict.fromkeys(platforms, "passed")):
         raise ValueError("shipment lacks passing platform results")
     subject = result["subject"]
     tested = {p: child["manifest"] for p, child in subject["platforms"].items()}
+    if set(tested) != set(platforms):
+        raise ValueError("archive platform set differs from qualification")
     if inventory(directory / "image.tar", subject["index"], tested) != subject:
         raise ValueError("archive differs from the tested image")
     return result
 
 
 def publish(result, repositories, registry, *, release=None, resolve=None, previous=None,
-            replace_dev=None, superseded=False):
+            replace_dev=None, superseded=False, mutable=False, dev_prefix=None, hold_latest=False):
     """Return observed receipts. A build report alone can only stage dev.
 
     The trusted caller supplies any authorized release and prior digest-to-tag
     evidence. Neither is inferred from a report or a mutable registry alias.
     """
     version, digest = result["expected_version"], result["subject"]["index"]
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
+    if dev_prefix and (release or not mutable or not re.fullmatch(r"ref-[a-f0-9]{40}", dev_prefix)):
+        raise ValueError("invalid dev-only prefix")
+    if not dev_prefix and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("expected a stable release tag")
     if release and (release.tag != version or resolve(version) != release):
         raise ValueError("release identity changed")
     repos = tuple(repositories)
     candidate = f"candidate-{version}-{result['run_id']}-{result['attempt']}-{digest[7:19]}"
+    if mutable:
+        if superseded:
+            raise ValueError("cannot resume a superseded mutable version")
+        candidate = f"{dev_prefix or version}-dev-{result['run_id']}.{result['attempt']}"
     history = []
 
     def record(step):
@@ -82,7 +90,7 @@ def publish(result, repositories, registry, *, release=None, resolve=None, previ
         return dict(status=status, index=digest, candidate=candidate, phases=history,
                     run_id=result["run_id"], attempt=result["attempt"])
 
-    if release:
+    if release and not mutable:
         existing = {repo: registry.read(repo, version) for repo in repos}
         if any(value not in (None, digest) for value in existing.values()):
             return dict(finish("version-conflict"), existing=existing)
@@ -99,11 +107,11 @@ def publish(result, repositories, registry, *, release=None, resolve=None, previ
             return finish("candidate-incomplete")
         registry.verify(repos, result["subject"])
 
-        # Only an independently established predecessor may be superseded.
+        # Mutable callers already checked the run order under the writer lock.
         def allowed(repo, current):
-            return current in (None, digest, replace_dev)
+            return mutable or current in (None, digest, replace_dev)
 
-        dev = version + "-dev"
+        dev = (dev_prefix or version) + "-dev"
         existing = {repo: registry.read(repo, dev) for repo in repos}
         if not all(allowed(repo, current) for repo, current in existing.items()):
             return dict(finish("dev-protected"), existing=existing)
@@ -114,9 +122,12 @@ def publish(result, repositories, registry, *, release=None, resolve=None, previ
             return finish("dev-only")
     if resolve(version) != release:
         return finish("release-changed")
-    if not record(reconcile_version(repos, version, digest, read=registry.read, attach=registry.attach)):
+    if not record(reconcile_tag(repos, version, digest, read=registry.read, attach=registry.attach,
+                                mutable_version=mutable)):
         return finish("version-incomplete")
 
+    if hold_latest:
+        return finish("version-only")
     if callable(previous):
         # Historical backfills do not need provenance for an unrelated latest.
         try:
@@ -130,7 +141,7 @@ def publish(result, repositories, registry, *, release=None, resolve=None, previ
         previous = previous(repos)
 
     def older(current):
-        if current in (None, digest):
+        if mutable or current in (None, digest):
             return True
         prior = (previous or {}).get(current)
         if not prior or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", prior):

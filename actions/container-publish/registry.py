@@ -24,7 +24,7 @@ class Registry:
         except subprocess.CalledProcessError as error:
             # Confirm a missing manifest against the tag list. A timeout,
             # authorization problem or malformed response cannot grant a write.
-            if (separator == ":" and b"manifest unknown" in error.stderr.lower()
+            if (separator == ":" and b"manifest unknown" in error.stderr.lower().replace(b"_", b" ")
                     and reference not in self.tags(repo)):
                 return None
             raise

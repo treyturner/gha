@@ -17,6 +17,17 @@ jobs:
       - name: Exercise diagnostics and publication policy
         run: python3 -m unittest discover -s tests
 
+      - name: Export one tested amd64 manifest and its provenance
+        uses: ./actions/container-build-test
+        with:
+          image: fixture:ci
+          cache-scope: single
+          context: tests/fixture
+          dockerfile: tests/fixture/Dockerfile
+          expected-version: v1.0.0
+          test-path: tests/fixture/smoke.sh
+          shipment: 'true'
+
   fixture:
     uses: ./.github/workflows/container.yml
     with:

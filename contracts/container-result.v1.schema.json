@@ -92,14 +92,15 @@
       "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
     },
     "subject": {
-      "description": "Present on an accepted two-platform shipment. Digests identify the OCI index, runnable manifests and configs, and attestation references.",
+      "description": "Present on an accepted shipment. Digests identify the OCI index, runnable manifests and configs, and attestation references.",
       "type": "object",
       "required": ["index", "platforms", "attestations", "archive_sha256"],
       "properties": {
         "index": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "platforms": {
           "type": "object",
-          "required": ["linux/amd64", "linux/arm64"],
+          "minProperties": 1,
+          "propertyNames": {"enum": ["linux/amd64", "linux/arm64"]},
           "additionalProperties": {
             "type": "object",
             "required": ["manifest", "config"],

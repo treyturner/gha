@@ -20,7 +20,7 @@ class TagResult:
         return bool(self.before) and all(self.after.get(repo) == self.digest for repo in self.before)
 
 
-def reconcile_tag(repositories, tag, digest, *, read, attach, replace=False, authorize=None):
+def reconcile_tag(repositories, tag, digest, *, read, attach, replace=False, authorize=None, mutable_version=False):
     """Run under the caller's writer lock after verifying candidate parity.
 
     read(repo, tag) returns the full index digest, None for confirmed absence,
@@ -30,7 +30,9 @@ def reconcile_tag(repositories, tag, digest, *, read, attach, replace=False, aut
     repos = tuple(repositories)
     if not repos or len(set(repos)) != len(repos):
         raise ValueError("expected distinct destinations")
-    if replace and not (tag == "latest" or tag.endswith("-dev")):
+    if mutable_version and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise ValueError("expected a mutable version tag")
+    if replace and not (mutable_version or tag == "latest" or tag.endswith("-dev")):
         raise ValueError("cannot replace an immutable tag")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("expected a full index digest")
@@ -41,7 +43,7 @@ def reconcile_tag(repositories, tag, digest, *, read, attach, replace=False, aut
     before = snapshot()
     attempted = []
     # Detect an existing conflict anywhere before creating even one new tag.
-    if replace or all(value in (None, digest) for value in before.values()):
+    if replace or mutable_version or all(value in (None, digest) for value in before.values()):
         for repo, current in before.items():
             if current == digest:
                 continue

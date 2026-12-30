@@ -67,7 +67,7 @@ def inventory(path, index, tested):
                 raise ValueError("unexpected or duplicate platform manifest")
             children[platform] = {"manifest": digest, "config": config}
 
-    if set(children) != set(tested) or set(tested) != {"linux/amd64", "linux/arm64"}:
+    if set(children) != set(tested) or not tested or set(tested) - {"linux/amd64", "linux/arm64"}:
         raise ValueError("incomplete tested image")
     if not set(attestations.values()).issubset(tested.values()):
         raise ValueError("unrelated attestation")
