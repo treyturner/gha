@@ -8,31 +8,21 @@ permissions:
   contents: read
 
 jobs:
-  fixture:
+  unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Exercise failure reports
+      - name: Exercise diagnostics and publication policy
         run: python3 -m unittest discover -s tests
-      - uses: ./actions/container-build-test
-        id: fixture
-        with:
-          context: tests/fixture
-          dockerfile: tests/fixture/Dockerfile
-          image: fixture:ci
-          cache-scope: fixture
-          platforms: linux/amd64,linux/arm64
-          test-path: tests/fixture/smoke.sh
-          expected-version: v1.0.0
-      - name: Verify the exported result
-        env:
-          REPORT: ${{ steps.fixture.outputs.result-path }}
-          VERSION: ${{ steps.fixture.outputs.version }}
-          ARTIFACT_ID: ${{ steps.fixture.outputs.result-id }}
-        run: |
-          test "$VERSION" = v1.0.0
-          test -n "$ARTIFACT_ID"
-          jq -e '.schema == "container-result.v1" and .outcome == "passed" and
-                 .platforms == {"linux/amd64":"passed","linux/arm64":"passed"}' "$REPORT"
+
+  fixture:
+    uses: ./.github/workflows/container.yml
+    with:
+      context: tests/fixture
+      dockerfile: tests/fixture/Dockerfile
+      image: fixture:ci
+      cache-scope: fixture
+      test-path: tests/fixture/smoke.sh
+      expected-version: v1.0.0

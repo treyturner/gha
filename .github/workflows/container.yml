@@ -1,0 +1,76 @@
+name: Qualify and rehearse a container
+on:
+  workflow_call:
+    inputs:
+      image:
+        required: true
+        type: string
+      cache-scope:
+        required: true
+        type: string
+      context:
+        type: string
+        default: .
+      dockerfile:
+        type: string
+        default: Dockerfile
+      source-check:
+        type: string
+        default: ''
+      test-path:
+        required: true
+        type: string
+      expected-version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    outputs:
+      shipment-id: ${{ steps.image.outputs.shipment-id }}
+      receipt-sha256: ${{ steps.image.outputs.receipt-sha256 }}
+      producer-attempt: ${{ steps.check.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: treyturner/gha/actions/container-build-test@bcde45e474ba6e0a39818305baf49699b219206b
+        id: image
+        with:
+          context: ${{ inputs.context }}
+          dockerfile: ${{ inputs.dockerfile }}
+          image: ${{ inputs.image }}
+          cache-scope: ${{ inputs.cache-scope }}
+          platforms: linux/amd64,linux/arm64
+          source-check: ${{ inputs.source-check }}
+          test-path: ${{ inputs.test-path }}
+          expected-version: ${{ inputs.expected-version }}
+          shipment: 'true'
+      - name: Check qualification outputs
+        id: check
+        env:
+          EXPECTED: ${{ inputs.expected-version }}
+          VERSION: ${{ steps.image.outputs.version }}
+          REPORT_ID: ${{ steps.image.outputs.result-id }}
+        run: |
+          test "$VERSION" = "$EXPECTED"
+          test -n "$REPORT_ID"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  rehearse:
+    needs: qualify
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - uses: treyturner/gha/actions/container-publish@bcde45e474ba6e0a39818305baf49699b219206b
+        with:
+          shipment-id: ${{ needs.qualify.outputs.shipment-id }}
+          receipt-sha256: ${{ needs.qualify.outputs.receipt-sha256 }}
+          producer-attempt: ${{ needs.qualify.outputs.producer-attempt }}
+          cache-scope: ${{ inputs.cache-scope }}
+          expected-version: ${{ inputs.expected-version }}
+          test-path: ${{ inputs.test-path }}
