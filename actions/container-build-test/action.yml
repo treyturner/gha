@@ -35,7 +35,7 @@ inputs:
     description: Optional peeled source commit to require in the Dockerfile and record in the receipt
     default: ''
   shipment:
-    description: Export the tested two-platform OCI index and acceptance report for a separate job
+    description: Export the tested OCI index and acceptance report for a separate job
     default: 'false'
   cache-scope:
     description: Unique name for this image within the repository
@@ -69,10 +69,6 @@ runs:
       run: |
         set -euo pipefail
         [[ "$SCOPE" =~ ^[a-zA-Z0-9_.-]+$ ]] || { echo 'Invalid cache scope' >&2; exit 1; }
-        if [[ "${{ inputs.shipment == 'true' }}" == true && "$PLATFORMS" != *,* ]]; then
-          echo 'Shipment requires both amd64 and arm64' >&2
-          exit 1
-        fi
         case "$PLATFORMS" in
           linux/amd64|linux/arm64|linux/amd64,linux/arm64|linux/arm64,linux/amd64) ;;
           *) echo 'Expected distinct linux/amd64 and/or linux/arm64 platforms' >&2; exit 1 ;;
@@ -122,6 +118,8 @@ runs:
           ${{ inputs.build-args }}
           ${{ inputs.upstream-commit && format('UPSTREAM_COMMIT={0}', inputs.upstream-commit) || '' }}
         platforms: ${{ inputs.platforms }}
+        # A single runnable platform also needs an index for digest-bound shipment.
+        provenance: ${{ inputs.shipment == 'true' && 'mode=min' || '' }}
         load: true
         push: false
         tags: ${{ inputs.image }}
