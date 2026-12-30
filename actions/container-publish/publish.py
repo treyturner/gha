@@ -59,6 +59,19 @@ def verify_bundle(directory, checksum, expected, *, platforms=("linux/amd64", "l
     return result
 
 
+def publish_direct(result, repositories, registry):
+    """Copy the accepted archive straight to each version tag under the caller lock."""
+    subject = result["subject"]
+    repos = tuple(repositories)
+    step = reconcile_tag(repos, result["expected_version"], subject["index"],
+                         read=registry.read, attach=registry.copy, mutable_version=True)
+    if step.complete:
+        registry.verify(repos, subject)
+    return dict(status="complete" if step.complete else "version-incomplete",
+                index=subject["index"], run_id=result["run_id"], attempt=result["attempt"],
+                tag=step.tag, before=dict(step.before), attempted=step.attempted, after=dict(step.after))
+
+
 def publish(result, repositories, registry, *, release=None, resolve=None, previous=None,
             replace_dev=None, superseded=False, mutable=False, dev_prefix=None, hold_latest=False):
     """Return observed receipts. A build report alone can only stage dev.
