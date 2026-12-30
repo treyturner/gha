@@ -60,7 +60,7 @@ def verify_bundle(directory, checksum, expected, *, platforms=("linux/amd64", "l
 
 
 def publish(result, repositories, registry, *, release=None, resolve=None, previous=None,
-            replace_dev=None, superseded=False, mutable=False, dev_prefix=None):
+            replace_dev=None, superseded=False, mutable=False, dev_prefix=None, hold_latest=False):
     """Return observed receipts. A build report alone can only stage dev.
 
     The trusted caller supplies any authorized release and prior digest-to-tag
@@ -126,6 +126,8 @@ def publish(result, repositories, registry, *, release=None, resolve=None, previ
                                 mutable_version=mutable)):
         return finish("version-incomplete")
 
+    if hold_latest:
+        return finish("version-only")
     if callable(previous):
         # Historical backfills do not need provenance for an unrelated latest.
         try:

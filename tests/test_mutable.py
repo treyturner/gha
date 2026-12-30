@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from test_publish import INDEX, NEW, OTHER, REPOS, RESULT, STABLE, Registry
-from mutable import check_order, newest
+from mutable import check_order, newest, selected_release
 from publish import publish, sha256, verify_bundle
 
 
@@ -65,6 +65,15 @@ class MutableTests(unittest.TestCase):
     def test_newest_is_numeric_stable(self, command, release):
         newest("beetbox/beets")
         release.assert_called_once_with("beetbox/beets", "v2.10.0")
+
+    @patch("mutable.stable_tags", return_value={NEW.tag})
+    def test_unreleased_tag_is_dev_only_and_higher_published_version_holds_latest(self, tags):
+        self.assertIsNone(selected_release("example/repo", STABLE.tag))
+        self.registry.tags[REPOS[1], NEW.tag] = OTHER
+        receipt = publish(RESULT, REPOS, self.registry, release=STABLE, mutable=True,
+                          resolve=lambda tag: STABLE, hold_latest=True)
+        self.assertEqual(receipt["status"], "version-only")
+        self.assertTrue(all(self.registry.read(repo, "latest") == OTHER for repo in REPOS))
 
     @patch("publish.inventory")
     def test_exact_platforms(self, inventory):
