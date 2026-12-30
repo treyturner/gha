@@ -23,6 +23,9 @@ inputs:
   request:
     description: Backfill request artifact ID or upstream ref for mutable delivery
     default: ''
+  release-format:
+    description: Stable GitHub release tags for mutable delivery (v-prefixed or numeric)
+    default: v-prefixed
   upstream:
     description: GitHub owner/repository for mutable delivery
   upstream-commit:
@@ -123,6 +126,7 @@ runs:
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
+        RELEASE_FORMAT: ${{ inputs.release-format }}
         GH_TOKEN: ${{ github.token }}
         SHIPMENT: ${{ inputs.shipment-id }}
         BUNDLE: ${{ steps.download.outputs.download-path }}

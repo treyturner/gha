@@ -55,6 +55,15 @@ For an amd64 image such as Beets, run the build action in a read-only `qualify` 
 
 The publisher verifies the exact platform, source, run and shipment, then stages the run-specific dev tag on GHCR, Docker Hub and Forgejo under the repository owner. A stable GitHub release matching the tested tag and commit can replace the version tag. Only the highest numeric stable release can advance `latest`, after version agreement. Non-release refs have a separate commit-based dev namespace. Rerun the failed delivery job to reuse the retained shipment. A newer run-specific tag for that version or a superseded wrapper blocks stale writers. The two-platform pilot retains its immutable-version policy.
 
+For bare numeric releases such as DCSS, explicitly set `release-format: numeric`
+in the mutable writer. This selects published `X.Y.Z` releases instead of the
+default `vX.Y.Z`. Only the selected format participates in numeric ordering.
+A verified tag without a matching stable release stops at `<tag>-dev`.
+The caller keeps branch and commit tests out of the delivery job. Existing
+single-platform manifests and indexes need no migration or version label.
+The writer checks the published version tags and the upstream releases,
+then replaces aliases with the exact verified index.
+
 ### Direct version tags
 
 Use `mode: direct` for a versioned amd64 image published on a main push to GHCR and Forgejo under the repository owner. The read-only `build-push` job runs the shared build action with a version label such as `8.5.13-fpm`, a matching smoke script, a cache scope equal to the image name and local tag `<scope>:ci`. Enable shipment only on pushes. PRs and manual tests need no image transfer.
