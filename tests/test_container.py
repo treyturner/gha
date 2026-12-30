@@ -7,7 +7,7 @@ import unittest
 
 
 class ContainerResultTests(unittest.TestCase):
-    def report(self, build_outcome, *, rejected=False, hook=None):
+    def report(self, build_outcome, *, rejected=False, hook=None, shipment=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             event = {"pull_request": {"number": 9, "head": {"sha": "a" * 40}}}
@@ -27,6 +27,8 @@ class ContainerResultTests(unittest.TestCase):
                 "GITHUB_OUTPUT": str(root / "outputs"),
                 "RUNNER_TEMP": directory,
                 "BUILD_OUTCOME": build_outcome,
+                "EXPORT_SHIPMENT": str(shipment).lower(),
+                "BUILD_DIGEST": "",
                 "SOURCE_REJECTED": str(rejected).lower(),
                 "IMAGE": "fixture:ci",
                 "SCOPE": "fixture",
@@ -45,6 +47,12 @@ class ContainerResultTests(unittest.TestCase):
             self.assertEqual(report["attempt"], 2)
             self.assertNotIn("version=", (root / "outputs").read_text())
             return report
+
+    def test_missing_build_digest_cannot_produce_a_shipment(self):
+        result = self.report("success", shipment=True)
+        self.assertEqual(set(result["platforms"].values()), {"skipped"})
+        self.assertNotIn("subject", result)
+        self.assertNotIn("failure_class", result)
 
     def test_build_failure_skips_all_runtime_checks(self):
         result = self.report("failure")
