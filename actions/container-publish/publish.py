@@ -12,6 +12,9 @@ from shipment import inventory, sha256
 from reconcile import reconcile_tag
 
 
+DEV_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+
 @dataclass(frozen=True)
 class Release:
     id: int
@@ -80,9 +83,11 @@ def publish(result, repositories, registry, *, release=None, resolve=None, previ
     evidence. Neither is inferred from a report or a mutable registry alias.
     """
     version, digest = result["expected_version"], result["subject"]["index"]
-    if dev_prefix and (release or not mutable or not re.fullmatch(r"ref-[a-f0-9]{40}", dev_prefix)):
-        raise ValueError("invalid dev-only prefix")
-    if not dev_prefix and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
+    if dev_prefix is not None:
+        named_tag = dev_prefix == version and DEV_TAG.fullmatch(version)
+        if release or not mutable or not (named_tag or re.fullmatch(r"ref-[a-f0-9]{40}", dev_prefix)):
+            raise ValueError("invalid dev-only prefix")
+    elif not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("expected a stable release tag")
     if release and (release.tag != version or resolve(version) != release):
         raise ValueError("release identity changed")
@@ -92,6 +97,8 @@ def publish(result, repositories, registry, *, release=None, resolve=None, previ
         if superseded:
             raise ValueError("cannot resume a superseded mutable version")
         candidate = f"{dev_prefix or version}-dev-{result['run_id']}.{result['attempt']}"
+        if len(candidate) > 128:
+            raise ValueError("run-specific dev tag is too long")
     history = []
 
     def record(step):

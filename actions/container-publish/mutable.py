@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from delivery import login
-from publish import github_release, publish, publish_direct, verify_bundle
+from publish import DEV_TAG, github_release, publish, publish_direct, verify_bundle
 from registry import Registry
 
 STABLE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
@@ -66,6 +66,8 @@ def require_current_push(env):
 def deliver(env):
     repo, sha, scope = env["GITHUB_REPOSITORY"], env["GITHUB_SHA"], env["SCOPE"]
     owner = repo.split("/")[0].lower()
+    if env["MODE"] not in ("mutable", "dev-only", "direct"):
+        raise ValueError("unknown delivery mode")
     direct = env["MODE"] == "direct"
     events = ("push",) if direct else ("push", "workflow_dispatch")
     if (env["GITHUB_REF"] != "refs/heads/main" or env["GITHUB_EVENT_NAME"] not in events
@@ -109,10 +111,20 @@ def deliver(env):
 
 def stage(env, result, repos, registry):
     upstream, ref = env["UPSTREAM"], env["REQUEST"]
-    release = selected_release(upstream, ref)
-    if release and (release.commit != env["COMMIT"] or ref != env["VERSION"]):
-        raise ValueError("release does not match the tested source")
-    prefix = None if release else "ref-" + env["COMMIT"]
+    if env["MODE"] == "dev-only":
+        if ref != env["VERSION"] or not DEV_TAG.fullmatch(ref):
+            raise ValueError("expected the tested upstream tag")
+        commit = subprocess.check_output([
+            "gh", "api", f"repos/{upstream}/commits/refs/tags/{ref}", "--jq", ".sha",
+        ], text=True).strip()
+        if commit != env["COMMIT"]:
+            raise ValueError("upstream tag changed after qualification")
+        release, prefix = None, ref
+    else:
+        release = selected_release(upstream, ref)
+        if release and (release.commit != env["COMMIT"] or ref != env["VERSION"]):
+            raise ValueError("release does not match the tested source")
+        prefix = None if release else "ref-" + env["COMMIT"]
     repo, sha = env["GITHUB_REPOSITORY"], env["GITHUB_SHA"]
     highest = check_order(registry, repos, prefix or ref, result)
     tip = subprocess.check_output(["gh", "api", f"repos/{repo}/commits/main", "--jq", ".sha"], text=True)

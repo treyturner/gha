@@ -5,8 +5,13 @@ import unittest
 from unittest.mock import patch
 
 from test_publish import INDEX, NEW, OTHER, REPOS, RESULT, STABLE, Registry
-from mutable import check_order, newest, selected_release
+from mutable import check_order, newest, selected_release, stage
 from publish import publish, sha256, verify_bundle
+
+
+class Tags(dict):
+    def __call__(self, repo):
+        return [tag for owner, tag in self if owner == repo]
 
 
 class MutableTests(unittest.TestCase):
@@ -42,6 +47,47 @@ class MutableTests(unittest.TestCase):
         self.assertEqual(self.registry.writes, [(third, STABLE.tag)] + [(r, "latest") for r in REPOS])
         self.registry.writes.clear()
         self.assertEqual(self.attempt()["status"], "complete")
+        self.assertFalse(self.registry.writes)
+
+    @patch("mutable.subprocess.check_output")
+    def test_dev_only_preserves_named_tag_and_resumes_only_missing_alias(self, gh):
+        first, second, third = REPOS
+        env = dict(MODE="dev-only", UPSTREAM="org/game", COMMIT=STABLE.commit,
+                   GITHUB_REPOSITORY="owner/image", GITHUB_SHA="a" * 40)
+        for tag in ("0.35.0", "0.36-a0", STABLE.tag):
+            registry = Registry()
+            alias, candidate = tag + "-dev", tag + "-dev-123.1"
+            registry.tags = Tags({(first, alias): INDEX})
+            attach = registry.attach
+
+            def interrupt(repo, name, digest):
+                if repo == third:
+                    raise ConnectionError()
+                attach(repo, name, digest)
+
+            def attempt():
+                gh.side_effect = [STABLE.commit, env["GITHUB_SHA"]]
+                return stage(dict(env, REQUEST=tag, VERSION=tag),
+                             dict(RESULT, expected_version=tag), REPOS, registry)
+
+            registry.attach = interrupt
+            self.assertEqual(attempt()["status"], "dev-incomplete")
+            self.assertEqual(gh.call_args_list[-2].args[0][2], "repos/org/game/commits/refs/tags/" + tag)
+            self.assertEqual(registry.writes, [(r, candidate) for r in REPOS] + [(second, alias)])
+            registry.writes.clear()
+            registry.attach = attach
+            self.assertEqual(attempt()["status"], "dev-only")
+            self.assertEqual(registry.writes, [(third, alias)])
+            registry.writes.clear()
+            self.assertEqual(attempt()["status"], "dev-only")
+            self.assertFalse(registry.writes)
+
+    @patch("mutable.subprocess.check_output", return_value="b" * 40)
+    def test_dev_only_rejects_changed_tag_or_source_before_writes(self, gh):
+        env = dict(MODE="dev-only", UPSTREAM="org/game", COMMIT=STABLE.commit, VERSION=STABLE.tag)
+        for ref in ("other", STABLE.tag):
+            with self.assertRaises(ValueError):
+                stage(dict(env, REQUEST=ref), RESULT, REPOS, self.registry)
         self.assertFalse(self.registry.writes)
 
     def test_nonrelease_and_backfill(self):
