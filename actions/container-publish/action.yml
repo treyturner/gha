@@ -1,59 +1,134 @@
-name: Rehearse container publication
-description: Verify the original shipment and exercise version and latest reconciliation on loopback
+name: Verify and deliver container
+description: Resolve a source, rehearse on loopback or deliver a verified pilot shipment
+outputs:
+  authorized:
+    description: A release request has been independently verified
+    value: ${{ steps.resolve.outputs.authorized }}
+  version:
+    description: Selected stable upstream version
+    value: ${{ steps.resolve.outputs.version }}
+  commit:
+    description: Peeled source commit
+    value: ${{ steps.resolve.outputs.commit }}
+  attempt:
+    description: Original producer attempt
+    value: ${{ steps.resolve.outputs.attempt }}
 inputs:
+  mode:
+    description: resolve, rehearse or deliver
+    default: rehearse
+  resume:
+    description: Prior handoff ID to verify for recovery
+    default: ''
+  request:
+    description: Backfill request artifact ID on dispatch
+    default: ''
+  forgejo-token:
+    description: Pilot registry token, delivery job only
+    required: false
+  forgejo-user:
+    description: Pilot registry username
+    default: ''
   shipment-id:
-    required: true
+    required: false
     description: Artifact ID from the qualifying job
   receipt-sha256:
-    required: true
+    required: false
     description: Report checksum from the qualifying job
   producer-attempt:
-    required: true
+    required: false
     description: Original qualifying attempt, including on publisher retries
   cache-scope:
-    required: true
+    required: false
     description: Expected image role
   expected-version:
-    required: true
+    required: false
     description: Expected stable version
   test-path:
-    required: true
+    required: false
     description: Expected smoke script
 runs:
   using: composite
   steps:
-    - name: Check shipment identity
+    - name: Resolve requested source
+      id: resolve
+      if: inputs.mode == 'resolve'
       shell: bash
       env:
-        SHIPMENT: ${{ inputs.shipment-id }}
-        CHECKSUM: ${{ inputs.receipt-sha256 }}
+        GH_TOKEN: ${{ github.token }}
+        REQUEST: ${{ inputs.request }}
+      run: python3 "$GITHUB_ACTION_PATH/delivery.py" resolve
+    - name: Recover trusted qualification
+      id: restore
+      if: inputs.mode == 'deliver' && inputs.resume != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REQUEST: ${{ inputs.request }}
+        RESUME: ${{ inputs.resume }}
+      run: python3 "$GITHUB_ACTION_PATH/recover.py"
+    - name: Check shipment identity
+      if: inputs.mode != 'resolve'
+      shell: bash
+      env:
+        SHIPMENT: ${{ steps.restore.outputs.shipment || inputs.shipment-id }}
+        CHECKSUM: ${{ steps.restore.outputs.checksum || inputs.receipt-sha256 }}
       run: |
+        [[ "${{ inputs.mode == 'deliver' || inputs.mode == 'rehearse' }}" == true ]]
         [[ "$SHIPMENT" =~ ^[1-9][0-9]*$ && "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]]
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       id: download
+      if: inputs.mode != 'resolve'
       with:
-        artifact-ids: ${{ inputs.shipment-id }}
+        artifact-ids: ${{ steps.restore.outputs.shipment || inputs.shipment-id }}
+        run-id: ${{ steps.restore.outputs.run || github.run_id }}
+        github-token: ${{ steps.restore.outputs.run && github.token || '' }}
         path: ${{ runner.temp }}/accepted
         merge-multiple: true
         digest-mismatch: error
-    - name: Prepare local transfer tools
+    - name: Prepare transfer tools
+      if: inputs.mode != 'resolve'
       shell: bash
       run: |
         set -euo pipefail
         sudo apt-get update -qq
         sudo apt-get install -y --no-install-recommends skopeo
+        if [[ "${{ inputs.mode == 'deliver' }}" == true ]]; then exit 0; fi
         cd "$(mktemp -d)"
         apt-get download docker-registry
         dpkg-deb -x docker-registry_*.deb .
         echo "$PWD/usr/bin" >> "$GITHUB_PATH"
     - name: Verify evidence and rehearse a partial release and retry
+      if: inputs.mode == 'rehearse'
       shell: bash
       env:
-        SHIPMENT: ${{ inputs.shipment-id }}
+        SHIPMENT: ${{ steps.restore.outputs.shipment || inputs.shipment-id }}
         BUNDLE: ${{ steps.download.outputs.download-path }}
-        CHECKSUM: ${{ inputs.receipt-sha256 }}
+        CHECKSUM: ${{ steps.restore.outputs.checksum || inputs.receipt-sha256 }}
         PRODUCER_ATTEMPT: ${{ inputs.producer-attempt }}
         SCOPE: ${{ inputs.cache-scope }}
         VERSION: ${{ inputs.expected-version }}
         TEST_PATH: ${{ inputs.test-path }}
       run: python3 "$GITHUB_ACTION_PATH/rehearse.py"
+    - name: Verify release authority and deliver by digest
+      id: publish
+      if: inputs.mode == 'deliver'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REQUEST: ${{ inputs.request }}
+        SHIPMENT: ${{ steps.restore.outputs.shipment || inputs.shipment-id }}
+        BUNDLE: ${{ steps.download.outputs.download-path }}
+        CHECKSUM: ${{ steps.restore.outputs.checksum || inputs.receipt-sha256 }}
+        PRODUCER_ATTEMPT: ${{ inputs.producer-attempt }}
+        RESUME: ${{ inputs.resume }}
+        FORGEJO_TOKEN: ${{ inputs.forgejo-token }}
+        FORGEJO_USER: ${{ inputs.forgejo-user }}
+      run: python3 "$GITHUB_ACTION_PATH/delivery.py" deliver
+    - name: Record completed or policy-blocked release
+      if: ${{ !cancelled() && (steps.publish.outputs.delivery != '' || steps.restore.outputs.delivery != '') }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.publish.outputs.delivery || steps.restore.outputs.delivery }}
+        path: ${{ runner.temp }}/delivered.json
+        if-no-files-found: error

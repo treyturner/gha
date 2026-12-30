@@ -85,6 +85,12 @@
       "description": "Only an explicit pre-build source rejection or a smoke assertion. Omit for all other outcomes.",
       "enum": ["source", "assertion"]
     },
+    "source_commits": {
+      "description": "Upstream Git HEAD read from each tested platform image, when requested.",
+      "type": "object",
+      "propertyNames": {"enum": ["linux/amd64", "linux/arm64"]},
+      "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
+    },
     "subject": {
       "description": "Present on an accepted two-platform shipment. Digests identify the OCI index, runnable manifests and configs, and attestation references.",
       "type": "object",

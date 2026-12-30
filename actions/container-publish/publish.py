@@ -58,7 +58,7 @@ def verify_bundle(directory, checksum, expected):
 
 
 def publish(result, repositories, registry, *, release=None, resolve=None, previous=None,
-            replace_dev=None):
+            replace_dev=None, superseded=False):
     """Return observed receipts. A build report alone can only stage dev.
 
     The trusted caller supplies any authorized release and prior digest-to-tag
@@ -87,27 +87,47 @@ def publish(result, repositories, registry, *, release=None, resolve=None, previ
         if any(value not in (None, digest) for value in existing.values()):
             return dict(finish("version-conflict"), existing=existing)
 
-    if not record(reconcile_tag(repos, candidate, digest, read=registry.read, attach=registry.copy)):
-        return finish("candidate-incomplete")
-    registry.verify(repos, result["subject"])
+    if superseded:
+        # A previous pass already verified dev parity and started the immutable
+        # version phase. Finish that phase without rolling back newer dev tags.
+        if not release or digest not in existing.values() or any(
+                registry.read(repo, candidate) != digest for repo in repos):
+            return finish("wrapper-superseded")
+        registry.verify(repos, result["subject"])
+    else:
+        if not record(reconcile_tag(repos, candidate, digest, read=registry.read, attach=registry.copy)):
+            return finish("candidate-incomplete")
+        registry.verify(repos, result["subject"])
 
-    # Only an independently established predecessor may be superseded.
-    def allowed(repo, current):
-        return current in (None, digest, replace_dev)
+        # Only an independently established predecessor may be superseded.
+        def allowed(repo, current):
+            return current in (None, digest, replace_dev)
 
-    dev = version + "-dev"
-    existing = {repo: registry.read(repo, dev) for repo in repos}
-    if not all(allowed(repo, current) for repo, current in existing.items()):
-        return dict(finish("dev-protected"), existing=existing)
-    if not record(reconcile_tag(repos, dev, digest, read=registry.read,
-                                attach=registry.attach, replace=True, authorize=allowed)):
-        return finish("dev-incomplete")
-    if release is None:
-        return finish("dev-only")
+        dev = version + "-dev"
+        existing = {repo: registry.read(repo, dev) for repo in repos}
+        if not all(allowed(repo, current) for repo, current in existing.items()):
+            return dict(finish("dev-protected"), existing=existing)
+        if not record(reconcile_tag(repos, dev, digest, read=registry.read,
+                                    attach=registry.attach, replace=True, authorize=allowed)):
+            return finish("dev-incomplete")
+        if release is None:
+            return finish("dev-only")
     if resolve(version) != release:
         return finish("release-changed")
     if not record(reconcile_version(repos, version, digest, read=registry.read, attach=registry.attach)):
         return finish("version-incomplete")
+
+    if callable(previous):
+        # Historical backfills do not need provenance for an unrelated latest.
+        try:
+            newest = resolve(None)
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            return finish("latest-pending")
+        if newest != release:
+            if newest.tag == version or any(registry.read(r, "latest") == digest for r in repos):
+                return finish("latest-pending")
+            return finish("version-only")
+        previous = previous(repos)
 
     def older(current):
         if current in (None, digest):

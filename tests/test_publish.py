@@ -1,12 +1,12 @@
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CalledProcessError
 import sys
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "actions/container-publish"))
 from publish import Release, github_release, publish
-from rehearse import LocalRegistry
+from registry import Registry as SkopeoRegistry
 from test_reconcile import INDEX, OTHER, REPOS
 
 
@@ -45,17 +45,30 @@ class PublisherTests(unittest.TestCase):
             return newest() if callable(newest) else newest
         return publish(RESULT, REPOS, self.registry, release=STABLE, resolve=resolve, **kwargs)["status"]
 
-    @patch("rehearse.subprocess.run")
+    @patch("registry.subprocess.check_output")
     def test_copy_failure_after_registry_accepted_candidate(self, run):
         def accepted(command, **kwargs):
             repo, tag = command[-1].split("/")[-1].split(":")
             self.registry.attach(repo, tag, INDEX)
-            return CompletedProcess(command, 1)
+            raise CalledProcessError(1, command)
 
         run.side_effect = accepted
-        self.registry.copy = LocalRegistry(1, Path("fixture.tar")).copy
+        self.registry.copy = SkopeoRegistry(Path("fixture.tar")).copy
         self.assertEqual(self.attempt(), "complete")
         self.assertEqual(run.call_count, len(REPOS))
+
+    def test_superseded_wrapper_finishes_only_started_version(self):
+        self.assertEqual(self.attempt(superseded=True), "wrapper-superseded")
+        self.assertEqual(self.registry.writes, [])
+        self.assertEqual(self.attempt(NEW), "version-only")
+        del self.registry.tags[REPOS[1], STABLE.tag]
+        self.registry.tags[REPOS[0], STABLE.tag + "-dev"] = OTHER
+        self.registry.writes.clear()
+        self.assertEqual(self.attempt(NEW, superseded=True), "version-only")
+        self.assertEqual(self.registry.writes, [(REPOS[1], STABLE.tag)])
+
+    def test_historical_backfill_does_not_need_latest_provenance(self):
+        self.assertEqual(self.attempt(NEW, previous=lambda repos: self.fail("unexpected read")), "version-only")
 
     def test_dev_alone_is_not_release_authority(self):
         self.assertEqual(publish(RESULT, REPOS, self.registry)["status"], "dev-only")
