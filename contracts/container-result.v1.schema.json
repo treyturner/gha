@@ -85,6 +85,29 @@
       "description": "Only an explicit pre-build source rejection or a smoke assertion. Omit for all other outcomes.",
       "enum": ["source", "assertion"]
     },
+    "subject": {
+      "description": "Present on an accepted two-platform shipment. Digests identify the OCI index, runnable manifests and configs, and attestation references.",
+      "type": "object",
+      "required": ["index", "platforms", "attestations", "archive_sha256"],
+      "properties": {
+        "index": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "platforms": {
+          "type": "object",
+          "required": ["linux/amd64", "linux/arm64"],
+          "additionalProperties": {
+            "type": "object",
+            "required": ["manifest", "config"],
+            "additionalProperties": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+          }
+        },
+        "attestations": {
+          "type": "object",
+          "propertyNames": {"pattern": "^sha256:[0-9a-f]{64}$"},
+          "additionalProperties": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+        },
+        "archive_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
     "outcome": {
       "enum": [
         "passed",

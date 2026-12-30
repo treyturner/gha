@@ -7,8 +7,8 @@ from types import MappingProxyType
 
 
 @dataclass(frozen=True)
-class VersionResult:
-    version: str
+class TagResult:
+    tag: str
     digest: str
     before: Mapping[str, str | None]
     attempted: tuple[str, ...]
@@ -16,11 +16,11 @@ class VersionResult:
 
     @property
     def complete(self):
-        """Only a complete version can proceed to the separate freshness check."""
+        """Every destination must agree before advancing to the next phase."""
         return bool(self.before) and all(self.after.get(repo) == self.digest for repo in self.before)
 
 
-def reconcile_version(repositories, version, digest, *, read, attach):
+def reconcile_tag(repositories, tag, digest, *, read, attach, replace=False, authorize=None):
     """Run under the caller's writer lock after verifying candidate parity.
 
     read(repo, tag) returns the full index digest, None for confirmed absence,
@@ -30,28 +30,36 @@ def reconcile_version(repositories, version, digest, *, read, attach):
     repos = tuple(repositories)
     if not repos or len(set(repos)) != len(repos):
         raise ValueError("expected distinct destinations")
-    if not re.fullmatch(r"v?[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError("expected a stable version tag")
+    if replace and not (tag == "latest" or tag.endswith("-dev")):
+        raise ValueError("cannot replace an immutable tag")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("expected a full index digest")
 
     def snapshot():
-        return {repo: read(repo, version) for repo in repos}
+        return {repo: read(repo, tag) for repo in repos}
 
     before = snapshot()
     attempted = []
     # Detect an existing conflict anywhere before creating even one new tag.
-    if all(value in (None, digest) for value in before.values()):
+    if replace or all(value in (None, digest) for value in before.values()):
         for repo, current in before.items():
             if current == digest:
                 continue
+            if authorize and not authorize(repo, current):
+                break
             attempted.append(repo)
             try:
-                attach(repo, version, digest)
+                attach(repo, tag, digest)
             except OSError:
                 # A lost response can conceal a successful write.
                 pass
-            if read(repo, version) != digest:
+            if read(repo, tag) != digest:
                 break
     after = snapshot() if attempted else before
-    return VersionResult(version, digest, MappingProxyType(before), tuple(attempted), MappingProxyType(after))
+    return TagResult(tag, digest, MappingProxyType(before), tuple(attempted), MappingProxyType(after))
+
+
+def reconcile_version(repositories, version, digest, *, read, attach):
+    if not re.fullmatch(r"v?[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("expected a stable version tag")
+    return reconcile_tag(repositories, version, digest, read=read, attach=attach)
