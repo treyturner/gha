@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: treyturner/gha/actions/container-build-test@bcde45e474ba6e0a39818305baf49699b219206b
+      - uses: treyturner/gha/actions/container-build-test@28088f7b03e07f8288d4bc80ac5336038ffe780f
         id: image
         with:
           context: ${{ inputs.context }}
@@ -66,7 +66,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions: {}
     steps:
-      - uses: treyturner/gha/actions/container-publish@bcde45e474ba6e0a39818305baf49699b219206b
+      - uses: treyturner/gha/actions/container-publish@28088f7b03e07f8288d4bc80ac5336038ffe780f
         with:
           shipment-id: ${{ needs.qualify.outputs.shipment-id }}
           receipt-sha256: ${{ needs.qualify.outputs.receipt-sha256 }}

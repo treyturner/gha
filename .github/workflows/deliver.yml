@@ -1,0 +1,92 @@
+name: Deliver xeRAbora from a qualified shipment
+on:
+  workflow_call:
+    inputs:
+      resume:
+        type: string
+        default: ''
+      request:
+        type: string
+        default: ''
+      forgejo-user:
+        type: string
+        default: ''
+    secrets:
+      forgejo-token:
+        required: true
+
+jobs:
+  qualify:
+    if: inputs.resume == ''
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      shipment-id: ${{ steps.image.outputs.shipment-id }}
+      receipt-sha256: ${{ steps.image.outputs.receipt-sha256 }}
+      producer-attempt: ${{ steps.source.outputs.attempt }}
+    steps:
+      - uses: treyturner/gha/actions/container-publish@28088f7b03e07f8288d4bc80ac5336038ffe780f
+        id: source
+        with:
+          mode: resolve
+          request: ${{ inputs.request }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: treyturner/gha/actions/container-build-test@28088f7b03e07f8288d4bc80ac5336038ffe780f
+        id: image
+        with:
+          image: xerabora:ci
+          cache-scope: xerabora
+          platforms: linux/amd64,linux/arm64
+          test-path: .github/actions/build-test/smoke-test.sh
+          expected-version: ${{ steps.source.outputs.version }}
+          source-path: /usr/share/licenses/xerabora/upstream-commit
+          upstream-commit: ${{ steps.source.outputs.commit }}
+          build-args: UPSTREAM_REF=${{ steps.source.outputs.version }}
+          shipment: 'true'
+
+      - name: Save the release handoff
+        if: steps.source.outputs.authorized == 'true'
+        env:
+          SHIPMENT: ${{ steps.image.outputs.shipment-id }}
+          CHECKSUM: ${{ steps.image.outputs.receipt-sha256 }}
+          REQUEST: ${{ inputs.request }}
+        run: |
+          jq -n '{shipment:env.SHIPMENT,checksum:env.CHECKSUM,request:env.REQUEST}' > "$RUNNER_TEMP/ready.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.source.outputs.authorized == 'true'
+        with:
+          name: xerabora-ready-${{ steps.source.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ready.json
+          if-no-files-found: error
+
+  deliver:
+    needs: qualify
+    if: >-
+      !cancelled() && (needs.qualify.result == 'success' ||
+      (inputs.resume != '' && needs.qualify.result == 'skipped'))
+    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: promote-xerabora
+      queue: max
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      packages: write
+    steps:
+      - uses: treyturner/gha/actions/container-publish@28088f7b03e07f8288d4bc80ac5336038ffe780f
+        with:
+          mode: deliver
+          resume: ${{ inputs.resume }}
+          request: ${{ inputs.request }}
+          shipment-id: ${{ needs.qualify.outputs.shipment-id }}
+          receipt-sha256: ${{ needs.qualify.outputs.receipt-sha256 }}
+          producer-attempt: ${{ needs.qualify.outputs.producer-attempt }}
+          forgejo-user: ${{ inputs.forgejo-user }}
+          forgejo-token: ${{ secrets.forgejo-token }}
