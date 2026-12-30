@@ -81,6 +81,10 @@
         "test"
       ]
     },
+    "failure_class": {
+      "description": "Only an explicit pre-build source rejection or a smoke assertion. Omit for all other outcomes.",
+      "enum": ["source", "assertion"]
+    },
     "outcome": {
       "enum": [
         "passed",

@@ -19,6 +19,9 @@ inputs:
   build-args:
     description: Non-secret build arguments, one KEY=value per line
     default: ''
+  source-check:
+    description: Optional executable in the checkout that checks the expected source version before Docker setup
+    default: ''
   test-path:
     description: Bash smoke script relative to the caller checkout
     required: true
@@ -69,6 +72,15 @@ runs:
           echo EOF
         } >> "$GITHUB_OUTPUT"
 
+    - name: Check source compatibility
+      id: source
+      if: inputs.source-check != ''
+      shell: bash
+      env:
+        SOURCE_CHECK: ${{ inputs.source-check }}
+        VERSION: ${{ inputs.expected-version }}
+      run: '"./$SOURCE_CHECK" "$VERSION"'
+
     - uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
       with:
         daemon-config: '{"features":{"containerd-snapshotter":true}}'
@@ -100,6 +112,7 @@ runs:
       id: test
       shell: bash
       env:
+        SOURCE_REJECTED: ${{ steps.source.outcome == 'failure' && steps.source.outputs.incompatible == 'true' }}
         BUILD_OUTCOME: ${{ steps.build.outcome }}
         IMAGE: ${{ inputs.image }}
         PLATFORMS: ${{ inputs.platforms }}
