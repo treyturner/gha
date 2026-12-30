@@ -165,15 +165,17 @@ def reviewed(pr, head, authors):
     for item in reviews:
         if item["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             decisions[item["user"]["id"]] = item
+    changes_requested = False
     for user, review in decisions.items():
-        if (user not in authors and review["commit_id"] == head and review["state"] == "APPROVED"
+        if (user not in authors and review["commit_id"] == head
+                and review["state"] in ("APPROVED", "CHANGES_REQUESTED")
                 and review["submitted_at"] < pr["merged_at"] and review["user"]["type"] == "User"):
             role = api(f"collaborators/{review['user']['login']}/permission")
             if role["permission"] in ("admin", "write"):
-                return True
-    if any(r["state"] == "CHANGES_REQUESTED" for r in decisions.values()):
-        return False
-    return connector_review(pr, head, authors, reviews)
+                if review["state"] == "APPROVED":
+                    return True
+                changes_requested = True
+    return not changes_requested and connector_review(pr, head, authors, reviews)
 
 
 def delta(base, head):

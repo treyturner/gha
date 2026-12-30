@@ -141,8 +141,14 @@ class ApprovalTests(unittest.TestCase):
         ):
             with self.subTest(change=change), patch.dict(target, change):
                 self.assertIsNone(auth.decide(self.env).request_run)
+        reviews[:] = [dict(self.review, state="CHANGES_REQUESTED")]
+        self.assertIsNone(auth.decide(self.env).request_run)
+        with patch.dict(reviews[0], commit_id=PIN):
+            self.assertEqual(auth.decide(self.env).request_run, 42)
+        with patch.dict(self.responses["collaborators/reviewer/permission"], permission="read"):
+            self.assertEqual(auth.decide(self.env).request_run, 42)
         for status in ("COMMENTED", "DISMISSED", "CHANGES_REQUESTED"):
-            reviews[:] = [dict(commit_id=HEAD, user=dict(id=auth.CONNECTOR), state=status,
+            reviews[:] = [dict(commit_id=HEAD, user=dict(id=auth.CONNECTOR, type="Bot"), state=status,
                                submitted_at="2026-12-26T12:00:00Z")]
             self.assertIsNone(auth.decide(self.env).request_run)
 
