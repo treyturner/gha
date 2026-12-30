@@ -28,6 +28,9 @@ inputs:
   expected-version:
     description: If set, require this OCI version label on each platform
     default: ''
+  shipment:
+    description: Export the tested two-platform OCI index and acceptance report for a separate job
+    default: 'false'
   cache-scope:
     description: Unique name for this image within the repository
     required: true
@@ -38,6 +41,12 @@ outputs:
   result-path:
     description: Local path of the JSON build/test report
     value: ${{ steps.test.outputs.report }}
+  shipment-id:
+    description: Artifact ID for the tested image and report
+    value: ${{ steps.shipment.outputs.artifact-id }}
+  receipt-sha256:
+    description: SHA-256 of the acceptance report inside the shipment
+    value: ${{ steps.test.outputs.receipt-sha256 }}
   result-id:
     description: Actions artifact ID of the build/test report
     value: ${{ steps.report.outputs.artifact-id }}
@@ -54,6 +63,10 @@ runs:
       run: |
         set -euo pipefail
         [[ "$SCOPE" =~ ^[a-zA-Z0-9_.-]+$ ]] || { echo 'Invalid cache scope' >&2; exit 1; }
+        if [[ "${{ inputs.shipment == 'true' }}" == true && "$PLATFORMS" != *,* ]]; then
+          echo 'Shipment requires both amd64 and arm64' >&2
+          exit 1
+        fi
         case "$PLATFORMS" in
           linux/amd64|linux/arm64|linux/amd64,linux/arm64|linux/arm64,linux/amd64) ;;
           *) echo 'Expected distinct linux/amd64 and/or linux/arm64 platforms' >&2; exit 1 ;;
@@ -113,6 +126,8 @@ runs:
       shell: bash
       env:
         SOURCE_REJECTED: ${{ steps.source.outcome == 'failure' && steps.source.outputs.incompatible == 'true' }}
+        EXPORT_SHIPMENT: ${{ inputs.shipment }}
+        BUILD_DIGEST: ${{ steps.build.outputs.digest }}
         BUILD_OUTCOME: ${{ steps.build.outcome }}
         IMAGE: ${{ inputs.image }}
         PLATFORMS: ${{ inputs.platforms }}
@@ -128,4 +143,14 @@ runs:
       with:
         name: container-result-v1-${{ inputs.cache-scope }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ steps.test.outputs.report }}
+        if-no-files-found: error
+
+    - name: Retain the tested index and receipt
+      id: shipment
+      if: inputs.shipment == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: container-accepted-v1-${{ inputs.cache-scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ steps.test.outputs.bundle }}
+        compression-level: 0
         if-no-files-found: error

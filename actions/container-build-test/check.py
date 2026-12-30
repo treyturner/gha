@@ -5,7 +5,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
+
+import shipment
 
 
 class AssertionFailure(Exception):
@@ -68,19 +71,31 @@ def main():
         result.update(phase="build", failure_class="source")
     elif build == "success":
         result["phase"] = "test"
-        for platform in platforms:
-            print(f"Testing {image} on {platform}", flush=True)
-            try:
-                smoke(image, platform, version, script)
-            except (AssertionFailure, ValueError, OSError, subprocess.CalledProcessError) as error:
-                if isinstance(error, AssertionFailure):
-                    result["failure_class"] = "assertion"
-                platforms[platform] = "failed"
-                print(error, file=sys.stderr)
-                break
-            platforms[platform] = "passed"
-        else:
-            result["outcome"] = "passed"
+        export = env.get("EXPORT_SHIPMENT") == "true"
+        tested = {}
+        try:
+            if export:
+                image = shipment.index_digest(image, env["BUILD_DIGEST"])
+            for platform in platforms:
+                print(f"Testing {image} on {platform}", flush=True)
+                try:
+                    if export:
+                        tested[platform] = shipment.manifest_digest(image, platform)
+                    smoke(image, platform, version, script)
+                except (AssertionFailure, ValueError, OSError, subprocess.CalledProcessError) as error:
+                    if isinstance(error, AssertionFailure):
+                        result["failure_class"] = "assertion"
+                    platforms[platform] = "failed"
+                    print(error, file=sys.stderr)
+                    break
+                platforms[platform] = "passed"
+            else:
+                if export:
+                    bundle = Path(tempfile.mkdtemp(dir=env["RUNNER_TEMP"]))
+                    result["subject"] = shipment.export(bundle / "image.tar", image, tested)
+                result["outcome"] = "passed"
+        except (ValueError, OSError, subprocess.CalledProcessError, KeyError, tarfile.TarError) as error:
+            print(f"Shipment verification failed: {error}", file=sys.stderr)
     elif build == "cancelled":
         result["outcome"] = "cancelled"
 
@@ -90,6 +105,11 @@ def main():
         print(f"report={report}", file=output)
         if result["outcome"] == "passed":
             print(f"version={version}", file=output)
+            if "subject" in result:
+                receipt = bundle / "result.json"
+                receipt.write_bytes(report.read_bytes())
+                print(f"bundle={bundle}", file=output)
+                print(f"receipt-sha256={shipment.sha256(receipt)}", file=output)
     return 0 if result["outcome"] == "passed" else 1
 
 
