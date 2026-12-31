@@ -1,0 +1,34 @@
+name: Push a tested native candidate
+description: Recheck the local image, then push and read back matching manifests after caller tests
+inputs:
+  candidate-ref:
+    description: The local tag used in tests
+    required: true
+  imageid:
+    description: Local image ID captured by container-load
+    required: true
+  refs:
+    description: Newline-delimited destinations, already authenticated by the caller
+    required: true
+  registry:
+    description: Optionally select one registry for ordered multi-image delivery
+    default: ''
+  expected-digest:
+    description: Digest from a previous registry for this same image
+    default: ''
+outputs:
+  digest:
+    description: Verified registry manifest digest, suitable for downstream FROM
+    value: ${{ steps.publish.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - id: publish
+      shell: bash
+      env:
+        CANDIDATE: ${{ inputs.candidate-ref }}
+        IMAGE_ID: ${{ inputs.imageid }}
+        REFS: ${{ inputs.refs }}
+        REGISTRY: ${{ inputs.registry }}
+        EXPECTED: ${{ inputs.expected-digest }}
+      run: bash "$GITHUB_ACTION_PATH/push.sh"

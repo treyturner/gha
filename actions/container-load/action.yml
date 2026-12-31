@@ -1,0 +1,61 @@
+name: Load a native candidate
+description: Build once in the caller's builder for same-runner tests and downstream images
+inputs:
+  tags:
+    description: Local tag or newline-delimited tags for one image
+    required: true
+  file:
+    description: Dockerfile path
+    default: Dockerfile
+  build-args:
+    description: Non-secret Dockerfile arguments
+    default: ''
+  cache-from:
+    description: BuildKit import sources
+    default: ''
+  cache-to:
+    description: BuildKit export destinations
+    default: ''
+  no-cache-filters:
+    description: Stages that always refresh
+    default: ''
+  pull:
+    description: Refresh base images
+    default: 'false'
+outputs:
+  imageid:
+    description: Local Docker identity captured before the caller's tests
+    value: ${{ steps.identify.outputs.imageid }}
+  digest:
+    description: BuildKit digest
+    value: ${{ steps.build.outputs.digest }}
+  metadata:
+    description: BuildKit metadata
+    value: ${{ steps.build.outputs.metadata }}
+runs:
+  using: composite
+  steps:
+    - id: build
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: ${{ inputs.file }}
+        platforms: linux/amd64
+        tags: ${{ inputs.tags }}
+        build-args: ${{ inputs.build-args }}
+        cache-from: ${{ inputs.cache-from }}
+        cache-to: ${{ inputs.cache-to }}
+        no-cache-filters: ${{ inputs.no-cache-filters }}
+        pull: ${{ inputs.pull }}
+        provenance: false
+        load: true
+        push: false
+    - id: identify
+      shell: bash
+      env:
+        TAGS: ${{ inputs.tags }}
+      run: |
+        read -r first <<< "$TAGS"
+        image=$(docker image inspect --format '{{.Id}}' "$first")
+        [[ $image =~ ^sha256:[a-f0-9]{64}$ ]]
+        echo "imageid=$image" >> "$GITHUB_OUTPUT"
