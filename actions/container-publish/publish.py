@@ -17,6 +17,11 @@ NUMERIC = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 DEV_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
+def dev_name(ref):
+    name = ref.removeprefix("refs/heads/").lower()
+    return re.sub(r"[^a-z0-9._]+", "-", name).strip("-")
+
+
 @dataclass(frozen=True)
 class Release:
     id: int
@@ -87,7 +92,7 @@ def publish(result, repositories, registry, *, release=None, resolve=None, previ
     """
     version, digest = result["expected_version"], result["subject"]["index"]
     if dev_prefix is not None:
-        named_tag = dev_prefix == version and DEV_TAG.fullmatch(version)
+        named_tag = dev_prefix in (version, dev_name(version)) and DEV_TAG.fullmatch(dev_prefix)
         if release or not mutable or not (named_tag or re.fullmatch(r"ref-[a-f0-9]{40}", dev_prefix)):
             raise ValueError("invalid dev-only prefix")
     elif not pattern.fullmatch(version) or (pattern is NUMERIC and not mutable):

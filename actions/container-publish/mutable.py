@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from delivery import login
-from publish import DEV_TAG, NUMERIC, STABLE, github_release, publish, publish_direct, verify_bundle
+from publish import DEV_TAG, NUMERIC, STABLE, dev_name, github_release, publish, publish_direct, verify_bundle
 from registry import Registry
 
 
@@ -115,18 +115,21 @@ def stage(env, result, repos, registry):
         raise ValueError("release does not match the tested source")
     prefix = None
     if not release:
-        if pattern is NUMERIC:
-            # Keep unreleased tags in the caller's named dev namespace.
-            if ref != env["VERSION"] or not DEV_TAG.fullmatch(ref):
-                raise ValueError("expected the tested upstream tag")
+        prefix = "ref-" + env["COMMIT"]
+        if pattern is NUMERIC or env.get("NAMED_DEV") == "true":
+            branch = pattern is STABLE and ref.startswith("refs/heads/")
+            source = ref if branch else "refs/tags/" + ref
+            prefix = ref if pattern is NUMERIC else dev_name(ref)
+            if (ref != env["VERSION"] or not DEV_TAG.fullmatch(prefix)
+                    or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*", ref)):
+                raise ValueError("expected the tested upstream ref")
+            if ref != prefix and pattern.fullmatch(prefix):
+                raise ValueError("dev alias would shadow a stable tag")
             commit = subprocess.check_output([
-                "gh", "api", f"repos/{upstream}/commits/refs/tags/{ref}", "--jq", ".sha",
+                "gh", "api", f"repos/{upstream}/commits/{source}", "--jq", ".sha",
             ], text=True).strip()
             if commit != env["COMMIT"]:
-                raise ValueError("upstream tag changed after qualification")
-            prefix = ref
-        else:
-            prefix = "ref-" + env["COMMIT"]
+                raise ValueError("upstream ref changed after qualification")
     repo, sha = env["GITHUB_REPOSITORY"], env["GITHUB_SHA"]
     highest = check_order(registry, repos, prefix or ref, result, pattern)
     tip = subprocess.check_output(["gh", "api", f"repos/{repo}/commits/main", "--jq", ".sha"], text=True)
