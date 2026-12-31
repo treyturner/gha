@@ -69,12 +69,13 @@ def verify_bundle(directory, checksum, expected, *, platforms=("linux/amd64", "l
     return result
 
 
-def publish_direct(result, repositories, registry):
-    """Copy the accepted archive straight to each version tag under the caller lock."""
+def publish_direct(result, repositories, registry, *, dev_only=False):
+    """Copy the accepted archive straight to each final tag under the caller lock."""
     subject = result["subject"]
     repos = tuple(repositories)
-    step = reconcile_tag(repos, result["expected_version"], subject["index"],
-                         read=registry.read, attach=registry.copy, mutable_version=True)
+    tag = "dev" if dev_only else result["expected_version"]
+    step = reconcile_tag(repos, tag, subject["index"], read=registry.read, attach=registry.copy,
+                         replace=dev_only, mutable_version=not dev_only)
     if step.complete:
         registry.verify(repos, subject)
     return dict(status="complete" if step.complete else "version-incomplete",

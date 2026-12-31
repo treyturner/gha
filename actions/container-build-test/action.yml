@@ -16,6 +16,9 @@ inputs:
   target:
     description: Optional Dockerfile target
     default: ''
+  labels:
+    description: Optional OCI metadata, one label per line
+    default: ''
   build-args:
     description: Non-secret build arguments, one KEY=value per line
     default: ''
@@ -117,6 +120,7 @@ runs:
         context: ${{ inputs.context }}
         file: ${{ inputs.dockerfile }}
         target: ${{ inputs.target }}
+        labels: ${{ inputs.labels }}
         build-args: |
           ${{ inputs.build-args }}
           ${{ inputs.upstream-commit && format('UPSTREAM_COMMIT={0}', inputs.upstream-commit) || '' }}

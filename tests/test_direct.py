@@ -35,7 +35,7 @@ class DirectTests(unittest.TestCase):
         self.assertEqual(registry.tags, {(repo, TAG): INDEX for repo in REPOS})
 
     def test_only_versioned_destinations(self):
-        for tag in ("latest", "8.5.13-dev", "main", "other/image:1.2.3"):
+        for tag in ("latest", "dev", "8.5.13-dev", "main", "other/image:1.2.3"):
             with self.assertRaises(ValueError):
                 publish_direct(dict(RESULT, expected_version=tag), REPOS, Registry())
 
@@ -70,3 +70,14 @@ class DirectTests(unittest.TestCase):
             self.assertEqual(verify.call_args.kwargs["platforms"], ("linux/amd64",))
             self.assertEqual(registry.writes, [(repo, TAG) for repo in REPOS])
             self.assertIn(INDEX, summary.read_text())
+
+            # Dev-only has a fixed alias independent of version labels and no stable path.
+            registry.writes.clear()
+            registry.tags = {(repo, "dev"): OTHER for repo in REPOS}
+            env.update(MODE="dev-only", VERSION="main")
+            verify.return_value = dict(RESULT, expected_version="main")
+            deliver(env)
+            self.assertEqual(verify.call_args.kwargs["platforms"], ("linux/amd64", "linux/arm64"))
+            self.assertEqual(registry.writes, [(repo, "dev") for repo in REPOS])
+            deliver(env)
+            self.assertEqual(registry.writes, [(repo, "dev") for repo in REPOS])
