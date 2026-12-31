@@ -24,8 +24,11 @@ inputs:
     description: Backfill request artifact ID or upstream ref for mutable delivery
     default: ''
   release-format:
-    description: Stable GitHub release tags for mutable delivery (v-prefixed or numeric)
+    description: Mutable release authority (v-prefixed, numeric or pinned-package)
     default: v-prefixed
+  pin-argument:
+    description: Dockerfile ARG holding the reviewed commit for pinned-package delivery
+    default: ''
   named-dev:
     description: Preserve normalized tag or branch dev aliases for v-prefixed mutable callers
     default: 'false'
@@ -130,6 +133,7 @@ runs:
       env:
         MODE: ${{ inputs.mode }}
         RELEASE_FORMAT: ${{ inputs.release-format }}
+        PIN_ARGUMENT: ${{ inputs.pin-argument }}
         NAMED_DEV: ${{ inputs.named-dev }}
         GH_TOKEN: ${{ github.token }}
         SHIPMENT: ${{ inputs.shipment-id }}

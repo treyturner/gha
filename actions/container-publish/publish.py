@@ -24,7 +24,7 @@ def dev_name(ref):
 
 @dataclass(frozen=True)
 class Release:
-    id: int
+    id: int | None  # No GitHub Release ID for reviewed package pins.
     tag: str
     commit: str
 

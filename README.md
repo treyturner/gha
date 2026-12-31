@@ -13,7 +13,7 @@ Use `treyturner/gha/actions/container-build-test` from an Ubuntu x64 GitHub-host
     test-path: tests/smoke.sh
 ```
 
-The action configures Docker's containerd image store, enables arm64 emulation when requested, and loads the built image locally. Each requested platform runs the caller's Bash script with the local tag, platform and expected version as three positional arguments. An optional expected version must match the OCI version label on every platform. Pass a unique cache scope for each invocation in a run. PR writes use branch-specific caches with a fallback to the default branch.
+The action configures Docker's containerd image store, enables arm64 emulation when requested, and loads the built image locally. Each requested platform runs the caller's Bash script with the local tag, platform and expected version as three positional arguments. An optional expected version must match the OCI version label on every platform. Pass a unique cache scope for each invocation in a run. PR writes use branch-specific caches with a fallback to the default branch. Set `fresh: 'true'` for builds that intentionally refresh floating dependencies. This pulls the current base, disables layer reuse and skips cache import and export.
 
 The `version` output is available after all tests pass. The [v1 diagnostic report](contracts/container-result.v1.schema.json) is available as `result-path` and as an Actions artifact named `container-result-v1-<scope>-<run>-<attempt>` with ID `result-id`. A failed build or test fails the action and records remaining platforms as skipped. An interrupted job may have no report. Verify run, attempt, PR and job independently before using a report for diagnosis. The report carries no release authority.
 
@@ -60,6 +60,16 @@ For a v-prefixed caller that already publishes branch aliases, set
 Use bare tags or `refs/heads/<branch>`. The writer rechecks the exact Git ref
 and preserves lowercased aliases such as `feature-test-dev`. Branches cannot
 claim a release-shaped alias. Only a bare stable tag can advance beyond dev.
+
+For an upstream npm project with no release tags, `mode: mutable` and
+`release-format: pinned-package` use the current main wrapper as release
+authority. Set `pin-argument` to the Dockerfile ARG containing the full
+upstream commit. Pass that SHA, the upstream repository and the package
+version at the pin. The caller must compare the installed package version
+with the expected version in its smoke. The writer verifies both immutable
+files and publishes only to GHCR and Forgejo. Prereleases stop at dev.
+Numeric versions can be refreshed, and a higher published version holds
+`latest` back. No upstream branch lookup or Docker Hub token is needed.
 
 For bare numeric releases such as DCSS, explicitly set `release-format: numeric`
 in the mutable writer. This selects published `X.Y.Z` releases instead of the
