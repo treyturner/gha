@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from delivery import login
-from publish import DEV_TAG, NUMERIC, STABLE, dev_name, github_release, publish, publish_direct, verify_bundle
+from publish import DEV_TAG, NUMERIC, STABLE, Release, dev_name, github_release, publish, publish_direct, verify_bundle
 from registry import Registry
 
 
@@ -85,7 +85,8 @@ def deliver(env):
     result = verify_bundle(root, env["CHECKSUM"], expected, platforms=("linux/amd64",))
 
     registry = Registry(root / "image.tar")
-    hosts = ("ghcr.io", "forgejo.treyturner.info") if direct else ("ghcr.io", "docker.io", "forgejo.treyturner.info")
+    hub = not direct and env["RELEASE_FORMAT"] != "pinned-package"
+    hosts = ("ghcr.io", "docker.io", "forgejo.treyturner.info") if hub else ("ghcr.io", "forgejo.treyturner.info")
     repos = tuple(f"{host}/{owner}/{scope}" for host in hosts)
     with tempfile.TemporaryDirectory() as temp:
         os.environ["REGISTRY_AUTH_FILE"] = str(Path(temp) / "auth.json")
@@ -95,9 +96,10 @@ def deliver(env):
             require_current_push(env)
             receipt = publish_direct(result, repos, registry)
         else:
-            login("docker.io", env["HUB_USER"], env["HUB_TOKEN"])
+            if hub:
+                login("docker.io", env["HUB_USER"], env["HUB_TOKEN"])
             receipt = stage(env, result, repos, registry)
-            receipt.update(source=env["COMMIT"], ref=env["REQUEST"])
+            receipt.update(source=env["COMMIT"], ref=env["REQUEST"] or env["COMMIT"])
     receipt.update(shipment=int(env["SHIPMENT"]), checksum=env["CHECKSUM"], checkout=sha,
                    version=env["VERSION"])
     print(json.dumps(receipt))
@@ -107,7 +109,52 @@ def deliver(env):
         raise SystemExit("Incomplete delivery. Rerun the failed publisher to reuse this shipment.")
 
 
+def require_current_wrapper(env):
+    path = f"repos/{env['GITHUB_REPOSITORY']}/commits/main"
+    tip = subprocess.check_output(["gh", "api", path, "--jq", ".sha"], text=True)
+    if tip.strip() != env["GITHUB_SHA"]:
+        raise ValueError("wrapper has been superseded")
+
+
+def stage_package(env, result, repos, registry):
+    """A reviewed wrapper pin is the release authority for an untagged npm project."""
+    version, commit, arg = env["VERSION"], env["COMMIT"], env["PIN_ARGUMENT"]
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", arg):
+        raise ValueError("expected a Dockerfile pin argument")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?", version):
+        raise ValueError("invalid package version")
+
+    def contents(repo, path, sha):
+        return subprocess.check_output([
+            "gh", "api", f"repos/{repo}/contents/{path}?ref={sha}",
+            "-H", "Accept: application/vnd.github.raw+json",
+        ], text=True)
+
+    # Both files are addressed by immutable commit. Only the wrapper tip can move.
+    wrapper = contents(env["GITHUB_REPOSITORY"], "Dockerfile", env["GITHUB_SHA"])
+    if re.findall(rf"^ARG {arg}=(.*)$", wrapper, re.MULTILINE) != [commit]:
+        raise ValueError("tested commit differs from the wrapper pin")
+    if json.loads(contents(env["UPSTREAM"], "package.json", commit))["version"] != version:
+        raise ValueError("tested version differs from the pinned package")
+
+    highest = check_order(registry, repos, version, result, NUMERIC)
+    stable = NUMERIC.fullmatch(version)
+    release = Release(None, version, commit) if stable else None
+
+    def resolve(tag):
+        require_current_wrapper(env)
+        return release
+
+    if not stable:
+        require_current_wrapper(env)
+    return publish(result, repos, registry, mutable=True, pattern=NUMERIC,
+                   release=release, resolve=resolve, dev_prefix=None if stable else version,
+                   hold_latest=bool(stable and highest and version_key(highest) > version_key(version)))
+
+
 def stage(env, result, repos, registry):
+    if env["RELEASE_FORMAT"] == "pinned-package":
+        return stage_package(env, result, repos, registry)
     upstream, ref = env["UPSTREAM"], env["REQUEST"]
     pattern = {"v-prefixed": STABLE, "numeric": NUMERIC}[env["RELEASE_FORMAT"]]
     release = selected_release(upstream, ref, pattern)
@@ -130,11 +177,8 @@ def stage(env, result, repos, registry):
             ], text=True).strip()
             if commit != env["COMMIT"]:
                 raise ValueError("upstream ref changed after qualification")
-    repo, sha = env["GITHUB_REPOSITORY"], env["GITHUB_SHA"]
     highest = check_order(registry, repos, prefix or ref, result, pattern)
-    tip = subprocess.check_output(["gh", "api", f"repos/{repo}/commits/main", "--jq", ".sha"], text=True)
-    if tip.strip() != sha:
-        raise ValueError("wrapper has been superseded")
+    require_current_wrapper(env)
 
     def resolve(tag):
         return github_release(upstream, tag, pattern=pattern) if tag else newest(upstream, pattern)

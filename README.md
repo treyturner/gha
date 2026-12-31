@@ -61,6 +61,16 @@ Use bare tags or `refs/heads/<branch>`. The writer rechecks the exact Git ref
 and preserves lowercased aliases such as `feature-test-dev`. Branches cannot
 claim a release-shaped alias. Only a bare stable tag can advance beyond dev.
 
+For an upstream npm project with no release tags, `mode: mutable` and
+`release-format: pinned-package` use the current main wrapper as release
+authority. Set `pin-argument` to the Dockerfile ARG containing the full
+upstream commit. Pass that SHA, the upstream repository and the package
+version at the pin. The caller must compare the installed package version
+with the expected version in its smoke. The writer verifies both immutable
+files and publishes only to GHCR and Forgejo. Prereleases stop at dev.
+Numeric versions can be refreshed, and a higher published version holds
+`latest` back. No upstream branch lookup or Docker Hub token is needed.
+
 For bare numeric releases such as DCSS, explicitly set `release-format: numeric`
 in the mutable writer. This selects published `X.Y.Z` releases instead of the
 default `vX.Y.Z`. Only the selected format participates in numeric ordering.
