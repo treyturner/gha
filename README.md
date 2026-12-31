@@ -55,6 +55,12 @@ For an amd64 image such as Beets, run the build action in a read-only `qualify` 
 
 The publisher verifies the exact platform, source, run and shipment, then stages the run-specific dev tag on GHCR, Docker Hub and Forgejo under the repository owner. A stable GitHub release matching the tested tag and commit can replace the version tag. Only the highest numeric stable release can advance `latest`, after version agreement. Non-release refs have a separate commit-based dev namespace. Rerun the failed delivery job to reuse the retained shipment. A newer run-specific tag for that version or a superseded wrapper blocks stale writers. The two-platform pilot retains its immutable-version policy.
 
+For a v-prefixed caller that already publishes branch aliases, set
+`named-dev: 'true'` and use the same ref for `request` and `expected-version`.
+Use bare tags or `refs/heads/<branch>`. The writer rechecks the exact Git ref
+and preserves lowercased aliases such as `feature-test-dev`. Branches cannot
+claim a release-shaped alias. Only a bare stable tag can advance beyond dev.
+
 For bare numeric releases such as DCSS, explicitly set `release-format: numeric`
 in the mutable writer. This selects published `X.Y.Z` releases instead of the
 default `vX.Y.Z`. Only the selected format participates in numeric ordering.

@@ -26,6 +26,9 @@ inputs:
   release-format:
     description: Stable GitHub release tags for mutable delivery (v-prefixed or numeric)
     default: v-prefixed
+  named-dev:
+    description: Preserve normalized tag or branch dev aliases for v-prefixed mutable callers
+    default: 'false'
   upstream:
     description: GitHub owner/repository for mutable delivery
   upstream-commit:
@@ -127,6 +130,7 @@ runs:
       env:
         MODE: ${{ inputs.mode }}
         RELEASE_FORMAT: ${{ inputs.release-format }}
+        NAMED_DEV: ${{ inputs.named-dev }}
         GH_TOKEN: ${{ github.token }}
         SHIPMENT: ${{ inputs.shipment-id }}
         BUNDLE: ${{ steps.download.outputs.download-path }}

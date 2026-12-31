@@ -49,6 +49,35 @@ class MutableTests(unittest.TestCase):
         self.assertEqual(self.attempt()["status"], "complete")
         self.assertFalse(self.registry.writes)
 
+    @patch("mutable.subprocess.check_output")
+    def test_named_dev_rechecks_branch_or_tag_and_preserves_default(self, gh):
+        env = dict(RELEASE_FORMAT="v-prefixed", UPSTREAM="org/game", COMMIT=STABLE.commit,
+                   GITHUB_REPOSITORY="owner/image", GITHUB_SHA="a" * 40)
+        for ref, alias, source in (
+                ("refs/heads/Feature/My--Change", "feature-my-change", "refs/heads/Feature/My--Change"),
+                ("v1.2.3-rc1", "v1.2.3-rc1", "refs/tags/v1.2.3-rc1")):
+            registry = Registry()
+            registry.tags = Tags()
+            request = dict(env, REQUEST=ref, VERSION=ref)
+            result = dict(RESULT, expected_version=ref)
+            named = dict(request, NAMED_DEV="true")
+            gh.side_effect = ["b" * 40]
+            with self.assertRaisesRegex(ValueError, "changed"):
+                stage(named, result, REPOS, registry)
+            self.assertFalse(registry.writes)
+            gh.side_effect = [STABLE.commit, env["GITHUB_SHA"]]
+            receipt = stage(named, result, REPOS, registry)
+            self.assertEqual(gh.call_args_list[-2].args[0][2], "repos/org/game/commits/" + source)
+            self.assertEqual(receipt["status"], "dev-only")
+            self.assertEqual({t for _, t in registry.writes}, {alias + "-dev", alias + "-dev-123.1"})
+            gh.side_effect = [env["GITHUB_SHA"]]
+            self.assertEqual(stage(request, result, REPOS, registry)["candidate"],
+                             "ref-" + STABLE.commit + "-dev-123.1")
+        ref = "refs/heads/v1.2.3"
+        with self.assertRaisesRegex(ValueError, "shadow"):
+            stage(dict(env, NAMED_DEV="true", REQUEST=ref, VERSION=ref),
+                  dict(RESULT, expected_version=ref), REPOS, registry)
+
     @patch("mutable.stable_tags", return_value=set())
     @patch("mutable.subprocess.check_output")
     def test_dev_only_preserves_named_tag_and_resumes_only_missing_alias(self, gh, tags):
