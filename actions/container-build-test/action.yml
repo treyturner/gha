@@ -37,6 +37,9 @@ inputs:
   shipment:
     description: Export the tested OCI index and acceptance report for a separate job
     default: 'false'
+  fresh:
+    description: Pull base images and rebuild without cached layers for floating dependencies
+    default: 'false'
   cache-scope:
     description: Unique name for this image within the repository
     required: true
@@ -123,8 +126,10 @@ runs:
         load: true
         push: false
         tags: ${{ inputs.image }}
-        cache-from: ${{ steps.prepare.outputs.read-scopes }}
-        cache-to: type=gha,scope=${{ steps.prepare.outputs.write-scope }},mode=max
+        pull: ${{ inputs.fresh }}
+        no-cache: ${{ inputs.fresh }}
+        cache-from: ${{ inputs.fresh != 'true' && steps.prepare.outputs.read-scopes || '' }}
+        cache-to: ${{ inputs.fresh != 'true' && format('type=gha,scope={0},mode=max', steps.prepare.outputs.write-scope) || '' }}
 
     - name: Check each platform and record the result
       if: always() && steps.prepare.outcome == 'success'
