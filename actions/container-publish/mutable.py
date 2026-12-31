@@ -64,9 +64,10 @@ def require_current_push(env):
 def deliver(env):
     repo, sha, scope = env["GITHUB_REPOSITORY"], env["GITHUB_SHA"], env["SCOPE"]
     owner = repo.split("/")[0].lower()
-    if env["MODE"] not in ("mutable", "direct"):
+    if env["MODE"] not in ("mutable", "direct", "dev-only"):
         raise ValueError("unknown delivery mode")
-    direct = env["MODE"] == "direct"
+    dev_only = env["MODE"] == "dev-only"
+    direct = env["MODE"] == "direct" or dev_only
     events = ("push",) if direct else ("push", "workflow_dispatch")
     if (env["GITHUB_REF"] != "refs/heads/main" or env["GITHUB_EVENT_NAME"] not in events
             or not re.fullmatch("[a-z0-9][a-z0-9._-]*", scope)
@@ -82,7 +83,8 @@ def deliver(env):
     }
     if not direct:
         expected["source_commits"] = {"linux/amd64": env["COMMIT"]}
-    result = verify_bundle(root, env["CHECKSUM"], expected, platforms=("linux/amd64",))
+    platforms = ("linux/amd64", "linux/arm64") if dev_only else ("linux/amd64",)
+    result = verify_bundle(root, env["CHECKSUM"], expected, platforms=platforms)
 
     registry = Registry(root / "image.tar")
     hub = not direct and env["RELEASE_FORMAT"] != "pinned-package"
@@ -94,7 +96,7 @@ def deliver(env):
         login("forgejo.treyturner.info", owner, env["FORGEJO_TOKEN"])
         if direct:
             require_current_push(env)
-            receipt = publish_direct(result, repos, registry)
+            receipt = publish_direct(result, repos, registry, dev_only=dev_only)
         else:
             if hub:
                 login("docker.io", env["HUB_USER"], env["HUB_TOKEN"])

@@ -15,7 +15,7 @@ outputs:
     value: ${{ steps.resolve.outputs.attempt }}
 inputs:
   mode:
-    description: resolve, rehearse, deliver, mutable or direct
+    description: resolve, rehearse, deliver, mutable, direct or dev-only (amd64 and arm64)
     default: rehearse
   resume:
     description: Prior handoff ID to verify for recovery
@@ -91,7 +91,7 @@ runs:
         SHIPMENT: ${{ steps.restore.outputs.shipment || inputs.shipment-id }}
         CHECKSUM: ${{ steps.restore.outputs.checksum || inputs.receipt-sha256 }}
       run: |
-        [[ "${{ inputs.mode == 'deliver' || inputs.mode == 'mutable' || inputs.mode == 'direct' || inputs.mode == 'rehearse' }}" == true ]]
+        [[ "${{ inputs.mode == 'deliver' || inputs.mode == 'mutable' || inputs.mode == 'direct' || inputs.mode == 'dev-only' || inputs.mode == 'rehearse' }}" == true ]]
         [[ "$SHIPMENT" =~ ^[1-9][0-9]*$ && "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]]
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       id: download
@@ -127,8 +127,8 @@ runs:
         VERSION: ${{ inputs.expected-version }}
         TEST_PATH: ${{ inputs.test-path }}
       run: python3 "$GITHUB_ACTION_PATH/rehearse.py"
-    - name: Deliver the tested amd64 shipment
-      if: inputs.mode == 'mutable' || inputs.mode == 'direct'
+    - name: Deliver the tested shipment
+      if: inputs.mode == 'mutable' || inputs.mode == 'direct' || inputs.mode == 'dev-only'
       shell: bash
       env:
         MODE: ${{ inputs.mode }}

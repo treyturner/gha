@@ -38,7 +38,7 @@ def reconcile_tag(repositories, tag, digest, *, read, attach, replace=False, aut
         raise ValueError("expected distinct destinations")
     if mutable_version and not version_tag(tag):
         raise ValueError("expected a mutable version tag")
-    if replace and not (mutable_version or tag == "latest" or tag.endswith("-dev")):
+    if replace and not (mutable_version or tag in ("latest", "dev") or tag.endswith("-dev")):
         raise ValueError("cannot replace an immutable tag")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("expected a full index digest")
