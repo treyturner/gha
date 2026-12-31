@@ -85,3 +85,15 @@ then replaces aliases with the exact verified index.
 Use `mode: direct` for a versioned amd64 image published on a main push to GHCR and Forgejo under the repository owner. The read-only `build-push` job runs the shared build action with a version label such as `8.5.13-fpm`, a matching smoke script, a cache scope equal to the image name and local tag `<scope>:ci`. Enable shipment only on pushes. PRs and manual tests need no image transfer.
 
 Serialize main pushes. A fresh job without checkout passes the shipment ID, receipt checksum, original producer attempt, scope, expected version, test path and Forgejo token to the publisher. Give it Actions read access to check the latest main push for that workflow and packages write for GHCR. It reconciles the exact tested index at both version tags, without intermediate aliases. Rerun just the failed publication job to fill missing destinations while the accepted shipment is retained. Another push to the workflow supersedes the old run. Ignored paths and manual checks do not consume the retry.
+
+### Same-runner native images
+
+Use `actions/container-load` for an amd64 image that must stay in the
+caller's Docker store for integration tests or dependent builds. Keep
+the builder and local tests in the caller. After tests and registry login,
+pass the tested tag as `candidate-ref`, the load step's `imageid` and
+newline-delimited destination `refs` to `actions/container-push`.
+It verifies the local identity and returns a registry digest after checking
+each push. Use that digest for dependent builds. For ordered registry
+phases, pass the first phase's digest as `expected-digest` to the next.
+This path does not export an archive or supply registry credentials.
