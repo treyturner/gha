@@ -1,0 +1,39 @@
+name: Native container result
+description: Report one native PR candidate after the caller's build and smoke steps
+inputs:
+  role:
+    description: Matrix role, also used for the runner temp evidence filenames
+    required: true
+  image:
+    description: Local candidate tag
+    required: true
+  expected-version:
+    description: Requested release
+    required: true
+  test-path:
+    description: Reviewed smoke entry point
+    required: true
+  build-outcome:
+    description: Build step outcome
+    required: true
+  test-outcome:
+    description: Smoke step outcome
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: record
+      shell: bash
+      env:
+        SCOPE: ${{ inputs.role }}
+        IMAGE: ${{ inputs.image }}
+        EXPECTED_VERSION: ${{ inputs.expected-version }}
+        TEST_PATH: ${{ inputs.test-path }}
+        BUILD_OUTCOME: ${{ inputs.build-outcome }}
+        TEST_OUTCOME: ${{ inputs.test-outcome }}
+      run: python3 "$GITHUB_ACTION_PATH/native.py"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: container-result-v1-${{ inputs.role }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ steps.record.outputs.report }}
+        if-no-files-found: error

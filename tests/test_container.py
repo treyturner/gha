@@ -48,6 +48,30 @@ class ContainerResultTests(unittest.TestCase):
             self.assertNotIn("version=", (root / "outputs").read_text())
             return report
 
+    def test_native_role(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "event").write_text(json.dumps({"pull_request": {"number": 52, "head": {"sha": "a"*40}}}))
+            source = {"commit": "b"*40}
+            (root / "container-source-gateway.json").write_text(json.dumps(source))
+            env = dict(os.environ, GITHUB_EVENT_PATH=str(root / "event"), GITHUB_EVENT_NAME="pull_request",
+                       GITHUB_REPOSITORY="owner/repo", GITHUB_WORKFLOW_REF="ref", GITHUB_WORKFLOW_SHA="c"*40,
+                       GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", GITHUB_JOB="build-test",
+                       GITHUB_OUTPUT=str(root / "outputs"), RUNNER_TEMP=directory, SCOPE="gateway",
+                       EXPECTED_VERSION="2026.12.25", IMAGE="gateway:pr-52", TEST_PATH="tests/image-smoke.sh")
+            for build, test, marker, expected in [
+                ("failure", "skipped", "source", "source"), ("failure", "skipped", "assertion", None),
+                ("success", "failure", "assertion", "assertion"), ("success", "failure", "", None),
+                ("failure", "skipped", "", None), ("success", "success", "assertion", None),
+            ]:
+                (root / "container-failure-gateway").write_text(marker + "\n")
+                subprocess.run(["python3", "actions/container-result/native.py"], check=True,
+                               env=dict(env, BUILD_OUTCOME=build, TEST_OUTCOME=test))
+                result = json.loads((root / "container-result-gateway.json").read_bytes())
+                self.assertEqual(result.get("failure_class"), expected)
+                self.assertEqual(result["source"], source)
+                self.assertEqual(result["outcome"] == "passed", test == "success")
+
     def test_missing_build_digest_cannot_produce_a_shipment(self):
         result = self.report("success", shipment=True)
         self.assertEqual(set(result["platforms"].values()), {"skipped"})

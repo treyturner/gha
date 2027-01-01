@@ -117,6 +117,22 @@ class ApprovalTests(unittest.TestCase):
         receipt = bot(auth.CLEAN + f"\n\n**Reviewed commit:** `{HEAD[:10]}`")
         comments = self.responses["issues/10/comments?per_page=100"]
         comments.extend([request, bot(summary()), receipt])
+        import runpy
+        check = runpy.run_path("actions/container-publish/check-review.py")["check"]
+        pr = dict(state="open", number=10, draft=False, commits=2, user=dict(id=auth.OWNER),
+                  head=dict(sha=HEAD, repo=dict(full_name=auth.REPO)),
+                  base=dict(ref="main", repo=dict(full_name=auth.REPO)))
+        data = {"pulls/10": pr, "pulls/10/commits?per_page=100": [
+            dict(sha=sha, author=dict(id=auth.OWNER)) for sha in (PIN, HEAD)]}
+        with patch.dict(self.responses, data):
+            args = auth.REPO, 10, HEAD, self.api, "2026-12-26T11:01:00Z"
+            check(*args)
+            with patch.dict(receipt, updated_at="2026-12-26T11:00:03Z"):
+                with self.assertRaises(auth.Unverified):
+                    check(*args)
+            with patch.dict(pr["head"], sha=PIN):
+                with self.assertRaises(auth.Unverified):
+                    check(*args)
         self.assertEqual(auth.decide(self.env).request_run, 42)
         with patch.dict(request, body=f"@codex review\n\n<!-- upstream-merge-review:{HEAD} -->"):
             self.assertEqual(auth.decide(self.env).request_run, 42)
