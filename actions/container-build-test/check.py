@@ -1,6 +1,5 @@
 """Test the local images and emit diagnostic evidence, including on build failure."""
 
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +7,7 @@ import sys
 import tarfile
 import tempfile
 
+import receipt
 import shipment
 
 
@@ -37,8 +37,6 @@ def smoke(image, platform, version, script):
 
 def main():
     env = os.environ
-    event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
-    pr = event.get("pull_request", {})
     version = env["EXPECTED_VERSION"]
     image = env["IMAGE"]
     script = env["TEST_PATH"]
@@ -46,27 +44,7 @@ def main():
         raise ValueError("expected-version must be a single line")
     platforms = dict.fromkeys(env["PLATFORMS"].split(","), "skipped")
     build = env["BUILD_OUTCOME"]
-    result = {
-        "schema": "container-result.v1",
-        "repository": env["GITHUB_REPOSITORY"],
-        "workflow_ref": env["GITHUB_WORKFLOW_REF"],
-        "workflow_sha": env["GITHUB_WORKFLOW_SHA"],
-        "event": env["GITHUB_EVENT_NAME"],
-        "run_id": int(env["GITHUB_RUN_ID"]),
-        "attempt": int(env["GITHUB_RUN_ATTEMPT"]),
-        "job": env["GITHUB_JOB"],
-        "pr": pr.get("number"),
-        "head_sha": pr["head"]["sha"] if pr else env["GITHUB_SHA"],
-        "checkout_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-        "role": env["SCOPE"],
-        "image": image,
-        "expected_version": version,
-        "test_path": script,
-        "platforms": platforms,
-        "phase": "build" if build == "failure" else "setup",
-        "outcome": "failed",
-    }
-
+    result = receipt.identity(platforms, build)
     commit = env.get("UPSTREAM_COMMIT")
 
     if build == "skipped" and env.get("SOURCE_REJECTED") == "true":
@@ -110,17 +88,15 @@ def main():
     elif build == "cancelled":
         result["outcome"] = "cancelled"
 
-    report = Path(env["RUNNER_TEMP"]) / f"container-result-{env['SCOPE']}.json"
-    report.write_text(json.dumps(result, indent=2) + "\n")
+    report = receipt.write(result)
     with open(env["GITHUB_OUTPUT"], "a") as output:
-        print(f"report={report}", file=output)
         if result["outcome"] == "passed":
             print(f"version={version}", file=output)
             if "subject" in result:
-                receipt = bundle / "result.json"
-                receipt.write_bytes(report.read_bytes())
+                bundle_receipt = bundle / "result.json"
+                bundle_receipt.write_bytes(report.read_bytes())
                 print(f"bundle={bundle}", file=output)
-                print(f"receipt-sha256={shipment.sha256(receipt)}", file=output)
+                print(f"receipt-sha256={shipment.sha256(bundle_receipt)}", file=output)
     return 0 if result["outcome"] == "passed" else 1
 
 

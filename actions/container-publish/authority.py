@@ -113,11 +113,12 @@ CONNECTOR_APP = 1144995
 CLEAN = "<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues."
 
 
-def connector_review(pr, head, authors, reviews):
+def connector_review(pr, head, authors, reviews, *, observed_at=None, read=None):
     """Authenticate the owner-requested App result for this PR and full head."""
+    cutoff = pr["merged_at"] if observed_at is None else observed_at
     if CONNECTOR in authors:
         return False
-    comments = api(f"issues/{pr['number']}/comments?per_page=100")
+    comments = (read or api)(f"issues/{pr['number']}/comments?per_page=100")
     if len(comments) >= 100:
         return False
     requested = max((c["created_at"] for c in comments
@@ -133,7 +134,7 @@ def connector_review(pr, head, authors, reviews):
         return False
     summary, = summaries
     states = re.findall(r"^<!-- codex-review-state:v1 (.+) -->$", summary["body"], re.M)
-    if len(states) != 1 or not requested <= summary["updated_at"] < pr["merged_at"]:
+    if len(states) != 1 or not requested <= summary["updated_at"] < cutoff:
         return False
     try:
         state = json.loads(states[0])["code_review"]
@@ -145,7 +146,7 @@ def connector_review(pr, head, authors, reviews):
     # The connector prints a shortened SHA in the receipt. Only the summary
     # establishes the full identity. Both pieces must agree before merge.
     receipts = [c for c in bot if c["body"].startswith("<!-- codex-review-receipt:v1 -->")
-                and requested <= c["created_at"] < pr["merged_at"]]
+                and requested <= c["created_at"] < cutoff]
     if not receipts:
         return False
     last = receipts[-1]  # GitHub lists issue comments in ascending ID order.
